@@ -1,0 +1,169 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.ev_charging_load
+  names:
+    zh-CN: 有序充电负荷（到离场窗口）
+    en-US: Smart EV Charging Load (Arrival/Departure Window)
+  category: load
+  tier: generic
+  tags:
+    - ev
+    - charging
+    - flexible-load
+    - demand
+    - load
+asset_origin: existing
+properties:
+  peak_power_kw:
+    value: null
+    unit: kW
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 充电桩群设计峰值功率
+        en-US: Design peak charger power
+      description:
+        zh-CN: 充电场站或充电桩群的标称设计总峰值功率常量（单位：kW）；实际逐时充电上限由预定义序列 max_charging_power[t] 控制。
+        en-US: Nominal design peak power constant of the charging station or charger fleet (kW); actual hourly charging ceiling is governed by max_charging_power[t].
+      impact:
+        zh-CN: 仅作装机规模参考或供财务/规划约束引用，不直接截断 max_charging_power[t] 序列；常规可填场站总装桩功率或留空。
+        en-US: Used only for sizing reference or financial/planning expressions without clipping max_charging_power[t]; enter total installed charger rating or leave unset.
+  charging_efficiency:
+    value: 0.92
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.5
+      maximum: 1.0
+    engineering_semantics:
+      label:
+        zh-CN: 交流至电池充电效率
+        en-US: AC-to-battery charging efficiency
+      description:
+        zh-CN: 从交流配电母线输入电能转化为电动汽车动力电池有效存储电量的单程充电效率 η_ch（无量纲，区间 [0.5, 1.0]），进入能量平衡 ΔE = electricity_in[t]·η_ch·Δt。
+        en-US: One-way charging efficiency η_ch from the AC bus into vehicle batteries (dimensionless, [0.5, 1.0]), entering ΔE = electricity_in[t]·η_ch·Δt.
+      impact:
+        zh-CN: 按小数填写（92% 填 0.92）；交流慢充与直流快充含充电桩及车载充电机损耗通常取 0.88～0.95，效率越低则满足同等离场电量需求所需母线购电量越高。
+        en-US: Enter as a decimal (0.92 for 92%); typical AC/DC chargers range 0.88–0.95, and lower efficiency increases AC bus electricity required per unit departure energy.
+      example:
+        zh-CN: 例：0.92（表示 92%）
+        en-US: "Example: 0.92 (92%)"
+  initial_buffer_kwh:
+    value: 0.0
+    unit: kWh
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 初始在停缓冲电量
+        en-US: Initial buffered fleet energy
+      description:
+        zh-CN: 计算起点（t=0 之前）已停放在场站内且已提前充入待离场车辆的初始有效电量 E_buf[-1]（单位：kWh）。
+        en-US: Initial pre-charged energy E_buf[-1] (kWh) already stored in parked vehicles prior to step t=0.
+      impact:
+        zh-CN: 须不超过 t=0 时刻的 max_buffer_energy[0] 与首个离场窗口累计需求；常规零点起步无跨日存量车队时取 0.0。
+        en-US: Must not exceed max_buffer_energy[0] plus initial departure withdrawals; leave at 0.0 when no pre-charged fleet carries across t=0.
+interfaces:
+  electricity_in:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 充电电输入
+        en-US: Charging electricity input
+      description:
+        zh-CN: 充电负荷节点从交流电母线吸收的实际有序充电有功功率（单位：kW），受 0 ≤ electricity_in[t] ≤ max_charging_power[t] 与在停电量包络约束。
+        en-US: Actual scheduled active charging power drawn from the AC bus (kW), bounded by 0 ≤ electricity_in[t] ≤ max_charging_power[t] and the parked-energy envelope.
+      direction:
+        zh-CN: 正值（+）表示电功率由交流母线流入充电桩群。
+        en-US: Positive (+) flows from the electric bus into the EV charging load.
+      impact:
+        zh-CN: 连接园区交流电母线；对单次停放或同质同步车群（共用相同到离场边界且各车所需充电量与桩功率比例一致）精确满足离场电量约束并将充电功率平移至低电价或高绿电时段；若将异构重叠时间窗或同窗不同充电时长需求的车辆合并至同一聚合实例，本包络仅为外松弛近似而非逐车离场保障，需严格区分独立车群时请拆分为多个设备实例。
+        en-US: Connect to the site electric bus; exact for a single session or a homogeneous synchronous cohort (sharing identical arrival/departure windows and proportional energy-to-power profiles), shifting charging into low-tariff or high-renewable steps. When overlapping sessions or same-window vehicles with different required charging durations are aggregated into one instance, the envelope is an outer relaxation and does not guarantee individual vehicle departures—use separate device instances for independently constrained cohorts.
+  max_charging_power:
+    type: predefined
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 在停可用充电功率上限
+        en-US: Available plugged-in charging power ceiling
+      description:
+        zh-CN: 第 t 步当前已插枪在停车辆及充电桩共同允许的最大交流充电功率上限（单位：kW）；无车辆在停时段取 0。
+        en-US: Maximum aggregate AC charging power available from plugged-in vehicles and chargers at step t (kW); set to 0 when no vehicles are parked.
+      impact:
+        zh-CN: 编码各车辆到离场时间窗的功率可用性；若窗口内 ∑ max_charging_power[t]·η_ch·Δt 小于对应离场电量需求，模型将不可行。
+        en-US: Encodes arrival/departure power availability; if ∑ max_charging_power[t]·η_ch·Δt over a parking window is below required departure energy, the problem becomes infeasible.
+  max_buffer_energy:
+    type: predefined
+    carrier: electricity
+    unit: kWh
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 在停电池可充能量上限
+        en-US: Parked fleet battery energy ceiling
+      description:
+        zh-CN: 第 t 步末在停车辆累计可容纳的未离场充入电量上界（单位：kWh）；到场前与全部车辆离场边界步设为 0，强制在离场前完成目标电量补能且不超额提前充入。
+        en-US: Upper bound on cumulative buffered energy held by parked vehicles at the end of step t (kWh); set to 0 before arrival and at departure boundaries to prevent premature or excess charging.
+      impact:
+        zh-CN: 在停放窗口内取在停车辆总目标充电量，在离场步清零（或降至留场车辆余量）即可迫使 buffered_energy[t] 与 departure_demand[t] 闭合。
+        en-US: Hold equal to target parked fleet energy during dwell steps and drop to 0 (or remaining parked capacity) on departure steps so buffered_energy[t] closes against departure_demand[t].
+  departure_demand:
+    type: predefined
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 离场等效电量提取功率
+        en-US: Equivalent departure energy withdrawal power
+      description:
+        zh-CN: 第 t 步离场车辆带走的电池侧有效电量折算为当步等效提取功率 E_depart[t] / step_duration（单位：kW）；无车辆离场时段取 0。
+        en-US: Battery-side energy carried away by departing vehicles at step t expressed as equivalent withdrawal power E_depart[t] / step_duration (kW); set to 0 in non-departure steps.
+      impact:
+        zh-CN: 须按实际仿真步长 step_duration 折算（如 1h 步长离场 40 kWh 填 40 kW，15min 步长填 160 kW），与 max_buffer_energy 配套构成到离场凸包络；异构重叠会话聚合时仅作总量松弛，需逐群硬保障离场电量时应按独立车群分设多个实例。
+        en-US: Scale by step_duration (e.g., 40 kWh departing in a 1 h step is 40 kW; in a 15 min step is 160 kW) to pair with max_buffer_energy as a convex arrival/departure envelope; for heterogeneous overlapping sessions this aggregate envelope is a relaxation—use separate instances when each cohort needs independent departure guarantees.
+equations:
+  variables:
+    buffered_energy:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+      initial:
+        property_ref: initial_buffer_kwh
+    power_headroom:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+    buffer_headroom:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+  relations:
+    - id: power_limit
+      expression: 'power_headroom[t] = max_charging_power[t] - electricity_in[t]'
+    - id: energy_balance
+      expression: 'buffered_energy[t] = buffered_energy[t-1] + (electricity_in[t] * charging_efficiency - departure_demand[t]) * step_duration'
+    - id: buffer_upper_limit
+      expression: 'buffer_headroom[t] = max_buffer_energy[t] - buffered_energy[t]'

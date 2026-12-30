@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" role="img" aria-label="Dual-Mode Ice-Storage Chiller device architecture diagram">
+  <rect x="0" y="0" width="720" height="320" rx="14" fill="#ffffff"/>
+  <rect x="16" y="16" width="688" height="288" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="200" y="64" width="320" height="184" rx="12" fill="#ffffff" stroke="#0891b2" stroke-width="2.5"/>
+  <rect x="200" y="64" width="320" height="38" rx="10" fill="#0891b2"/>
+  <text x="360" y="88" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">Dual-Mode Ice Chiller (双工况冰蓄冷主机)</text>
+  <text x="360" y="120" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#475569">ies.device.ice_storage_chiller</text>
+  <rect x="218" y="132" width="284" height="102" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="230" y="150" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" font-weight="700" fill="#334155">KEY PROPERTIES</text>
+  <text x="230" y="168" font-family="ui-monospace, monospace" font-size="10.5" fill="#0f172a">rated_cooling_kw, ice_capacity_kwh</text>
+  <text x="230" y="186" font-family="ui-monospace, monospace" font-size="10.5" fill="#0f172a">ice_mode_derating, max_melt_rate_per_hour</text>
+  <text x="230" y="204" font-family="ui-monospace, monospace" font-size="10.5" fill="#0f172a">charge/discharge_efficiency, hourly_loss_rate</text>
+  <text x="230" y="222" font-family="ui-monospace, monospace" font-size="10.5" fill="#0f172a">initial_soc, min_soc, max_soc</text>
+  <line x1="48" y1="150" x2="200" y2="150" stroke="#0284c7" stroke-width="3"/>
+  <circle cx="200" cy="150" r="5" fill="#0284c7"/>
+  <polygon points="190,150 178,145 178,155" fill="#0284c7"/>
+  <text x="54" y="140" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#0f172a">electricity_in</text>
+  <text x="54" y="166" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10" fill="#475569">in · electricity (kW)</text>
+  <line x1="520" y1="150" x2="672" y2="150" stroke="#0891b2" stroke-width="3"/>
+  <circle cx="520" cy="150" r="5" fill="#0891b2"/>
+  <polygon points="672,150 660,145 660,155" fill="#0891b2"/>
+  <text x="666" y="140" text-anchor="end" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#0f172a">cool_out</text>
+  <text x="666" y="166" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10" fill="#475569">out · cool (kW)</text>
+  <line x1="280" y1="28" x2="280" y2="64" stroke="#64748b" stroke-width="2" stroke-dasharray="4 3"/>
+  <circle cx="280" cy="64" r="4" fill="#64748b"/>
+  <text x="275" y="44" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="700" fill="#334155">cop_chiller (5.0)</text>
+  <line x1="440" y1="28" x2="440" y2="64" stroke="#64748b" stroke-width="2" stroke-dasharray="4 3"/>
+  <circle cx="440" cy="64" r="4" fill="#64748b"/>
+  <text x="445" y="44" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="700" fill="#334155">cop_ice (3.3)</text>
+  <text x="360" y="286" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#64748b">pIES Device Model Schematic · r1 Dual-Mode Chiller &amp; Latent Ice Tank</text>
+</svg>

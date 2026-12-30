@@ -134,8 +134,8 @@ def test_publishers_registry_public_email_and_reserved_rules(tmp_path: Path) -> 
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 71
-    assert res["active_artifacts"] == 32
+    assert res["artifacts_checked"] == 82
+    assert res["active_artifacts"] == 43
     assert res["delisted_artifacts"] == 39
     assert res["docker_tests_run"] == 0
 
@@ -167,7 +167,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         encoding="utf-8",
     )
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 72
+    assert check_market_pr(active_market)["artifacts_checked"] == 83
     built = build_market_index(active_market, tmp_path / "dist_acme", generated_at="2026-12-04T00:00:00Z")
     acme_items = [a for a in built["artifacts"] if a["id"] == "acme.device.pump"]
     assert len(acme_items) == 1 and acme_items[0]["maintainer_email"] == "vendor@acme.org"
@@ -193,7 +193,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    assert check_market_pr(active_market)["artifacts_checked"] == 72
+    assert check_market_pr(active_market)["artifacts_checked"] == 83
     suspended_idx = build_market_index(
         active_market, tmp_path / "dist_suspended", generated_at="2026-12-04T00:00:00Z"
     )
@@ -505,7 +505,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
 
     assert validate_market_index(idx1) == idx2
     assert (dist1 / "index.json").read_bytes() == (dist2 / "index.json").read_bytes()
-    assert len(idx1["artifacts"]) == 32
+    assert len(idx1["artifacts"]) == 43
     assert CURRENT_PIES_VERSION == "2.2.0"
 
     expected_official_ids = {
@@ -514,6 +514,13 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         "ies.device.thermal_storage",
         "ies.device.absorption_chiller",
         "ies.device.wind_turbine",
+        "ies.device.pumped_pipe",
+        "ies.device.waste_heat_pump",
+        "ies.device.steam_prv",
+        "ies.device.ice_storage_chiller",
+        "ies.device.ev_charging_load",
+        "ies.device.buffered_process_load",
+        "ies.device.curtailable_critical_load",
         "ies.data_generator.sample_load",
         "ies.data_generator.tou_tariff",
         "ies.data_generator.monthly_tou",
@@ -650,7 +657,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 71
+    assert json.loads(chk.stdout)["artifacts_checked"] == 82
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -671,7 +678,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert bld.returncode == 0, bld.stderr
-    assert json.loads(bld.stdout)["artifact_count"] == 32
+    assert json.loads(bld.stdout)["artifact_count"] == 43
     assert (out_dir / "index.json").is_file()
 
 
@@ -1059,7 +1066,8 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
         pkg = suite1 / item["file"]
         assert pkg.read_bytes() == (suite2 / item["file"]).read_bytes()
         if item["kind"] == "device_model":
-            assert item["revision"] == 4
+            expected_rev = 5 if item["id"] in {"ies.device.battery", "ies.device.transport_pipe"} else 4
+            assert item["revision"] == expected_rev
             assert pkg.name.endswith(".device.zip")
             with zipfile.ZipFile(pkg) as zf:
                 assert not any(name.startswith("data/") for name in zf.namelist())
@@ -1075,7 +1083,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     target_repo = tmp_path / "standalone_market"
     summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
     assert summary["ok"] is True
-    assert summary["exported_count"] == 71
+    assert summary["exported_count"] == 82
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
         target_repo / "artifacts/ies/ies.generator.milp/1.0.0/plugin/_ies_shared/finance_rules.py"
@@ -1547,7 +1555,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
     dist = tmp_path / "dist_media"
     idx = build_market_index(MARKET_ROOT, dist, generated_at="2026-12-12T00:00:00Z")
     validate_market_index(idx)
-    assert len(idx["artifacts"]) == 32
+    assert len(idx["artifacts"]) == 43
     for entry in idx["artifacts"]:
         assert (dist / entry["readme_url"]).is_file()
         assert (dist / entry["readme_zh_url"]).is_file()

@@ -1,0 +1,154 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.pumped_pipe
+  names:
+    zh-CN: 含泵输配管道
+    en-US: Pumped Transport Pipeline
+  category: network
+  tier: generic
+  tags:
+    - pipeline
+    - pump
+    - heat-network
+    - transport
+    - network
+asset_origin: new
+properties:
+  rated_capacity_kw:
+    value: null
+    unit: kW
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 额定输送热功率
+        en-US: Rated thermal transport capacity
+      description:
+        zh-CN: 含泵输配管道首端允许的最大热功率输送上限 Q_pipe,rated（单位：kW），约束 heat_in[t] ≤ Q_pipe,rated。
+        en-US: Maximum thermal power transport capacity at the pipeline inlet Q_pipe,rated (kW), bounding heat_in[t] ≤ Q_pipe,rated.
+      impact:
+        zh-CN: 决定管径、循环水泵装机与土建设备投资；按热网干支线设计热负荷填写或设为容量规划变量。
+        en-US: Determines pipe sizing, circulation pump sizing, and capex; set to design thermal capacity or optimize as a planning variable.
+  loss_rate:
+    value: 0.02
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 0.5
+    engineering_semantics:
+      label:
+        zh-CN: 输送损失率
+        en-US: Distribution loss fraction
+      description:
+        zh-CN: 管道输送过程中散热损失占入口热功率的无量纲比例 λ_loss（区间 [0, 0.5]），满足 heat_out[t] = heat_in[t]·(1 − λ_loss)。
+        en-US: "Dimensionless thermal loss fraction λ_loss during pipe transport ([0, 0.5]): heat_out[t] = heat_in[t]·(1 − λ_loss)."
+      impact:
+        zh-CN: 按小数填写（2% 填 0.02）；直埋保温热水管网通常取 0.02～0.06，长距离输送干线可取 0.05～0.12。
+        en-US: Enter as a decimal (0.02 for 2%); insulated hot-water networks typically lose 0.02–0.06, longer trunks 0.05–0.12.
+  pump_power_ratio:
+    value: 0.015
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 0.2
+    engineering_semantics:
+      label:
+        zh-CN: 循环泵耗电热比
+        en-US: Circulation pump electric-to-thermal ratio
+      description:
+        zh-CN: 单位入口输热功率所需的循环水泵驱动电功率比例 k_pump（无量纲，区间 [0, 0.2]），满足 electricity_in[t] = heat_in[t]·k_pump。
+        en-US: "Circulation pump electric power per unit inlet thermal flow k_pump (dimensionless, [0, 0.2]): electricity_in[t] = heat_in[t]·k_pump."
+      impact:
+        zh-CN: 反映管网阻损与循环泵综合效率；园区区域供热一次网常规取 0.008～0.025（即输热功率的 0.8%～2.5%）。
+        en-US: Reflects hydraulic head loss and pump efficiency; typical district heating networks range from 0.008 to 0.025.
+interfaces:
+  heat_in:
+    type: in
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: rated_capacity_kw
+    engineering_semantics:
+      label:
+        zh-CN: 热输入
+        en-US: Heat input
+      description:
+        zh-CN: 进入管道首端的热功率（单位：kW），受额定输送热功率 rated_capacity_kw 约束。
+        en-US: Thermal power entering the pipeline inlet (kW), bounded by rated_capacity_kw.
+      direction:
+        zh-CN: 正值（+）表示热功率流入管道首端。
+        en-US: Positive (+) enters the pipeline inlet.
+  electricity_in:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 循环泵电输入
+        en-US: Circulation pump electricity input
+      description:
+        zh-CN: 管道配套循环水泵从电母线吸收的驱动有功电功率（单位：kW）。
+        en-US: Active electric power drawn from the electric bus to drive circulation pumps (kW).
+      direction:
+        zh-CN: 正值（+）表示电功率流入循环水泵消耗。
+        en-US: Positive (+) flows from the electric bus into the circulation pump.
+  heat_out:
+    type: out
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 供热输出
+        en-US: Heat output
+      description:
+        zh-CN: 扣除管损后从管道末端输出的热功率（单位：kW）。
+        en-US: Thermal power delivered at the pipeline outlet after losses (kW).
+      direction:
+        zh-CN: 正值（+）表示热功率从管道末端向热母线供给。
+        en-US: Positive (+) supplies thermal power from the pipeline outlet.
+equations:
+  variables: {}
+  relations:
+    - id: loss
+      expression: 'heat_out[t] = heat_in[t] * (1 - loss_rate)'
+    - id: pump_electricity
+      expression: 'electricity_in[t] = heat_in[t] * pump_power_ratio'
+regional_economics:
+  CN-Mainland:
+    price_basis: tax_inclusive
+    construction:
+      - id: civil_works
+        tax_category: civil_20y
+        linear:
+          - property: rated_capacity_kw
+            unit_cost:
+              value: '80'
+              unit: CNY/kW
+      - id: pump_equipment
+        tax_category: equip_10y
+        linear:
+          - property: rated_capacity_kw
+            unit_cost:
+              value: '30'
+              unit: CNY/kW
+    maintenance:
+      - id: routine_om
+        kind: annual_constant
+        tax_category: om_service
+        property: rated_capacity_kw
+        unit_cost:
+          value: '3'
+          unit: CNY/kW/a

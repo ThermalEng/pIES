@@ -145,20 +145,31 @@ class TestDeviceSpecificContracts:
         assert doc.device is not None
         return doc
 
-    def test_battery_bidirectional_and_soc(self):
+    def test_battery_dual_port_and_soc(self):
         doc = self._doc("ies.device.battery")
-        assert doc.interfaces["electricity"].type == "bidirectional"
+        assert doc.interfaces["charge_in"].type == "in"
+        assert doc.interfaces["discharge_out"].type == "out"
+        assert doc.interfaces["capacity_retention"].type == "predefined"
+        assert doc.predefined_interfaces["capacity_retention"] == {"mode": "constant", "value": 1.0}
+        assert doc.properties["charge_power_ratio"].value == pytest.approx(1.0)
         energy = doc.equations.variables["stored_energy"]
         assert energy.unit == "kWh"
         assert energy.initial_expression == "initial_soc * capacity_kwh"
         assert energy.valid_range == (0, None)
         assert doc.properties["cycle_life"].unit == "1"
         exprs = {r.id: r.expression for r in doc.equations.relations}
-        assert "charge[t] * discharge[t] = 0" in exprs["charge_discharge_exclusivity"]
+        assert "charge_in[t] * discharge_out[t] = 0" in exprs["charge_discharge_exclusivity"]
+        assert "charge_power_ratio" in exprs["charge_power_limit"]
         assert "step_duration" in exprs["energy_update"]
         assert "/ capacity_kwh" not in exprs["energy_update"]
-        assert exprs["minimum_energy"] == "above_minimum[t] = stored_energy[t] - min_soc * capacity_kwh"
-        assert exprs["maximum_energy"] == "below_maximum[t] = max_soc * capacity_kwh - stored_energy[t]"
+        assert (
+            exprs["minimum_energy"]
+            == "above_minimum[t] = stored_energy[t] - min_soc * capacity_kwh * capacity_retention[t]"
+        )
+        assert (
+            exprs["maximum_energy"]
+            == "below_maximum[t] = max_soc * capacity_kwh * capacity_retention[t] - stored_energy[t]"
+        )
         assert _no_source_in_interfaces(doc)
 
     def test_grid_import_out_export_in(self):
@@ -187,13 +198,15 @@ class TestDeviceSpecificContracts:
 
     def test_rated_bounds_reference_properties(self):
         doc = self._doc("ies.device.battery")
-        assert doc.equations.variables["charge"].maximum_property_ref == "rated_power_kw"
-        assert doc.equations.variables["discharge"].maximum_property_ref == "rated_power_kw"
+        assert doc.interfaces["charge_in"].maximum_property_ref == "rated_power_kw"
+        assert doc.interfaces["discharge_out"].maximum_property_ref == "rated_power_kw"
         grid = self._doc("ies.device.grid_connection")
         assert grid.interfaces["electricity_import"].maximum_property_ref == "max_import_power_kw"
         assert grid.interfaces["electricity_export"].maximum_property_ref == "max_export_power_kw"
         pump = self._doc("ies.device.heat_pump")
         assert pump.interfaces["heat_out"].maximum_property_ref == "rated_heat_kw"
+        pipe = self._doc("ies.device.transport_pipe")
+        assert pipe.interfaces["heat_in"].maximum_property_ref == "rated_capacity_kw"
 
     def test_heat_pump_only_heating(self):
         doc = self._doc("ies.device.heat_pump")
@@ -227,9 +240,13 @@ class TestDeviceSpecificContracts:
         assert "gas_in[t] * lhv_kwh_per_m3 * thermal_efficiency" in heat_gen
         assert _no_source_in_interfaces(doc)
 
-    def test_transport_pipe_loss_only(self):
+    def test_transport_pipe_loss_and_capacity_bound(self):
         doc = self._doc("ies.device.transport_pipe")
         assert "loss_rate" in doc.properties and "delay_steps" not in doc.properties
+        assert doc.properties["rated_capacity_kw"].role == "sizing"
+        assert doc.properties["rated_capacity_kw"].value is None
+        assert doc.interfaces["heat_in"].maximum_property_ref == "rated_capacity_kw"
+        assert "electricity_in" not in doc.interfaces
         assert not doc.equations.variables
         assert "heat_out[t] = heat_in[t] * (1 - loss_rate)" in doc.equations.relations[0].expression
 

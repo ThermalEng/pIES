@@ -853,7 +853,7 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
                         "from_device": "grid",
                         "from_port": "electricity_import",
                         "to_device": "bat1",
-                        "to_port": "electricity",
+                        "to_port": "charge_in",
                     },
                 },
                 {
@@ -863,7 +863,7 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
                     "payload": {
                         "name": "c_bg",
                         "from_device": "bat1",
-                        "from_port": "electricity",
+                        "from_port": "discharge_out",
                         "to_device": "grid",
                         "to_port": "electricity_export",
                     },

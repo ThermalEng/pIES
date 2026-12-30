@@ -17,20 +17,28 @@ are maintained in the standalone repository.
 
 ## Official Reference Catalog (`artifacts/ies/`)
 
-### Device Models (`ies.device-model@1.0.0`, `revision: 4`)
+### Device Models (`ies.device-model@1.0.0`, `r4` / `r5` / `r1`)
 - `ies.device.pv` (`r4`): Photovoltaic array (`solar_irradiance`, `ambient_temperature` -> `electric_out`, default capex/O&M).
 - `ies.device.wind_turbine` (`r4`): Wind turbine generator (`wind_capacity_factor` -> `electric_out`, default capex/O&M).
 - `ies.device.solar_pv_sample` (`r4`): Minimal sample PV component (`solar_irradiance` -> `electric_out`).
-- `ies.device.battery` (`r4`): Bidirectional battery energy storage (`electricity`, `soc` with charge/discharge efficiencies & capex/O&M).
-- `ies.device.thermal_storage` (`r4`): Bidirectional thermal energy storage tank (`heat`, `stored_energy` with `standby_retention`).
-- `ies.device.chp` (`r4`): Gas-fired combined heat and power unit (`gas_in` -> `electric_out` + `heat_out`).
+- `ies.device.battery` (`r5`, supersedes `r4`): Dual-port battery energy storage (`charge_in` / `discharge_out`, single bidirectional PCS `rated_power_kw` + `charge_power_ratio`, predefined `capacity_retention`, non-negative `interface_flow` cycling wear, and `FinanceOverrides` `device_flow` discharge subsidies).
+- `ies.device.thermal_storage` (`r5`, supersedes `r4`): Dual-port thermal energy storage tank (`heat_in` / `heat_out` with decoupled `max_charge_kw` / `max_discharge_kw`, preventing reverse temperature/pressure flow).
+- `ies.device.chp` (`r5`, supersedes `r4`): Gas-fired combined heat and power unit (`gas_in` -> `electric_out` + `heat_out` with extraction/backpressure linear feasible polygon, First-Law combined efficiency cap, and hourly electric ramping).
 - `ies.device.gas_boiler` (`r4`): Gas-fired boiler (`gas_in` -> `heat_out`).
 - `ies.device.heat_pump` (`r4`): Air/ambient-source heat pump (`electricity_in` + predefined `cop` -> `heat_out`; assumes abundant ambient heat source).
+- `ies.device.waste_heat_pump` (`r1`): Constrained waste-heat-source heat pump (`electricity_in` + `waste_heat_in` -> `heat_out`, enforcing $Q_{\text{out}} = P_{\text{el}} \cdot \text{COP}$ and $Q_{\text{out}} = P_{\text{el}} + Q_{\text{source}}$).
 - `ies.device.electric_chiller` (`r4`): Electric vapor-compression chiller (`electricity_in` -> `cool_out`).
 - `ies.device.absorption_chiller` (`r4`): Heat-driven absorption chiller (`heat_in` + `electricity_in` -> `cool_out`).
+- `ies.device.ice_storage_chiller` (`r1`): Dual-mode ice-storage chiller (`electricity_in` -> `cool_out`, shared compressor envelope with ice-making derating, separate chiller/ice COPs, and ice charge/melt mutual exclusivity).
+- `ies.device.steam_prv` (`r1`): Unidirectional steam pressure-reducing station (`steam_high_in` -> `steam_low_out`, enforcing pressure-grade irreversibility).
 - `ies.device.grid_connection` (`r4`): Campus utility grid import/export boundary (`electricity_import` / `electricity_export` with default constant tariff & capacity charge).
-- `ies.device.electric_load` / `heat_load` / `cooling_load` (`r4`): Predefined multi-carrier demand sinks (decoupled from CSV seed data).
-- `ies.device.power_curve` / `transport_pipe` (`r4`): Specialized power-curve source and thermal transport pipeline.
+- `ies.device.electric_load` / `heat_load` / `cooling_load` (`r4`): Predefined rigid multi-carrier demand sinks (decoupled from CSV seed data).
+- `ies.device.ev_charging_load` (`r1`): Smart EV charging load with convex arrival/departure window energy envelope (`electricity_in`, `max_charging_power`, `max_buffer_energy`, `departure_demand`).
+- `ies.device.buffered_process_load` (`r1`): Continuous industrial process / thermal-inertia load with buffer deadband, minimum turndown, and standby loss.
+- `ies.device.curtailable_critical_load` (`r1`): Tiered curtailable critical load with non-curtailable firm floor (`min_served_ratio`) and explicit `unserved` deficit variable (compatible with `ies.evaluator.reliability@1.0.0`).
+- `ies.device.power_curve` (`r4`): Specialized capacity-normalized power-curve electric source.
+- `ies.device.transport_pipe` (`r5`, supersedes `r4`): Capacity-bounded pure thermal transport pipeline (`heat_in` -> `heat_out` with `rated_capacity_kw` and `loss_rate`, no electric port).
+- `ies.device.pumped_pipe` (`r1`): Capacity-bounded thermal transport pipeline with circulation pump electricity (`heat_in` + `electricity_in` -> `heat_out`).
 
 ### Computation Plugins (`ies.algorithm-plugin@1.0.0`)
 - `ies.data_generator.sample_load@2.0.0` (`data_generator`): Parametric synthetic load curve generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).

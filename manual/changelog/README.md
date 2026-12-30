@@ -15,6 +15,17 @@
 
 ## 未发布（`beta`）
 
+### 2026-12-30 — 园区规划演进 Phase 1：官方蓄能/热力/管道/CHP 升版 `r5`、工业与柔性负荷原型包及双口储能预检告警（`2.2.0`）
+
+- **什么时候完成**：2026-12-30（`beta` 研发分支，尚未冻结发版）。
+- **更新了什么**：
+  - **蓄能原型统一升版 `r5` 与单侧连线预检预警（Slice 1.1）**：保持已发布 `r4` 目录不可变，新增 `ies.device.battery@r5`（`charge_in` + `discharge_out` 双单向口、单一双向 PCS `rated_power_kw` 与默认 `1.0` 的 `charge_power_ratio`、默认常值 `1.0` 的预定义容量保持率 `capacity_retention`，直接支持非负 `interface_flow` 度电循环磨损、`FinanceOverrides` `device_flow` 放电补贴与跨交直流母线连接）与 `ies.device.thermal_storage@r5`（独立 `heat_in` + `heat_out` 双单向口并解耦 `max_charge_kw` / `max_discharge_kw`，物理阻断逆温差/逆压级倒灌）；在 `precheck.py` 与单源诊断目录 `contracts/diagnostics/messages-1.0.0.json` 新增 `CONN-NODE-002`（`ies.diag.conn.storage_one_sided` / `ies.fix.conn.storage_one_sided`），对同时声明 `in` 与 `out` 端口但仅单侧连线的 `storage` 设备输出非阻断警告。
+  - **工业热力、限容支路、抽背 CHP 与双工况冰蓄冷原型（Slice 1.2 A）**：新增 `ies.device.transport_pipe@r5`（带输送容量上限 `rated_capacity_kw` 的纯热力管道，不设强制电端口）、`ies.device.pumped_pipe@r1`（含循环泵电耗与 `pump_power_ratio` 的限容管道）、`ies.device.waste_heat_pump@r1`（同时满足 $Q_{\text{out}} = P_{\text{el}} \cdot \text{COP}$ 与 $Q_{\text{out}} = P_{\text{el}} + Q_{\text{source}}$ 的受限余热源热泵）、`ies.device.steam_prv@r1`（单向 `steam_high` → `steam_low` 蒸汽减温减压器）、`ies.device.chp@r5`（含抽背线性多边形电热可行域、热力学第一定律综合效率上限与逐时电功率爬坡约束）及 `ies.device.ice_storage_chiller@r1`（空调/制冰双工况共享压缩机容量、分工况 COP 与制冰/融冰互斥的冰蓄冷主机）。
+  - **三款柔性/分级关键负荷原型（Slice 1.2 B）**：新增 `ies.device.ev_charging_load@r1`（凸累计到离场窗口有序充电负荷）、`ies.device.buffered_process_load@r1`（带缓冲带、最低连续出力比与散热/损耗率的连续工艺负荷）及 `ies.device.curtailable_critical_load@r1`（含一级不可削减底线 `min_served_ratio` 与显式 `unserved` 缺供变量的分级可削减关键负荷，与 `ies.evaluator.reliability@1.0.0` 直接衔接）。
+  - **双语文档与市场目录同步**：更新 `market/README.md` 与中英文系统建模用户指南，补全 `r5` 及新增工业/柔性负荷原型的说明与双口储能预检提示。
+- **解决了什么问题**：补齐园区级规划中最核心的电化学/热化学不对称蓄能与度电磨损、受限余热回收、多压蒸汽不可逆减压、支线输配限流与泵耗、抽背 CHP 爬坡与可行域、双工况蓄冰以及有序充电/连续缓冲工艺/N-1 缺供量化模型库，全程零底层契约改动、零数据库迁移，存量 `r4` 项目依托 Copy-on-Drop 无损兼容。
+- **版本进展到哪里**：位于 `beta` 开发分支待后续发版冻结（`schema_version` 保持 `"1.0.0"`，零数据库结构迁移）。
+
 ### 2026-12-30 — 园区规划演进 Phase 0：碳排/保供/敏感性评价器拆分与发布、开放自定义载体及 `kgce`/`tce` 能量单位（`2.2.0`）
 
 - **什么时候完成**：2026-12-30（`beta` 研发分支，尚未冻结发版）。

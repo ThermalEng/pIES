@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" role="img" aria-label="Battery Storage device architecture diagram">
+  <rect x="0" y="0" width="720" height="320" rx="14" fill="#ffffff"/>
+  <rect x="16" y="16" width="688" height="288" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="210" y="64" width="300" height="176" rx="12" fill="#ffffff" stroke="#0284c7" stroke-width="2.5"/>
+  <rect x="210" y="64" width="300" height="38" rx="10" fill="#0284c7"/>
+  <text x="360" y="88" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700" fill="#ffffff">Battery Storage (电池储能)</text>
+  <text x="360" y="122" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#475569">ies.device.battery</text>
+  <rect x="230" y="138" width="260" height="84" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="242" y="158" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" font-weight="700" fill="#334155">KEY PROPERTIES</text>
+  <text x="242" y="180" font-family="ui-monospace, monospace" font-size="11" fill="#0f172a">capacity_kwh, rated_power_kw,</text>
+  <text x="242" y="198" font-family="ui-monospace, monospace" font-size="10" fill="#0f172a">charge_power_ratio, efficiencies, SOC</text>
+  <line x1="48" y1="130" x2="210" y2="130" stroke="#0284c7" stroke-width="3"/>
+  <circle cx="210" cy="130" r="5" fill="#0284c7"/>
+  <polygon points="200,130 188,125 188,135" fill="#0284c7"/>
+  <text x="54" y="120" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#0f172a">charge_in</text>
+  <text x="54" y="146" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10" fill="#475569">in · electricity (kW)</text>
+  <line x1="510" y1="130" x2="672" y2="130" stroke="#0284c7" stroke-width="3"/>
+  <circle cx="510" cy="130" r="5" fill="#0284c7"/>
+  <polygon points="672,130 660,125 660,135" fill="#0284c7"/>
+  <text x="666" y="120" text-anchor="end" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#0f172a">discharge_out</text>
+  <text x="666" y="146" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10" fill="#475569">out · electricity (kW)</text>
+  <line x1="360" y1="28" x2="360" y2="64" stroke="#64748b" stroke-width="2" stroke-dasharray="4 3"/>
+  <circle cx="360" cy="64" r="4" fill="#64748b"/>
+  <text x="360" y="44" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="700" fill="#334155">capacity_retention (predefined, default 1.0)</text>
+  <text x="360" y="286" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#64748b">pIES Device Model Schematic · r5 Self-Contained Prototype</text>
+</svg>

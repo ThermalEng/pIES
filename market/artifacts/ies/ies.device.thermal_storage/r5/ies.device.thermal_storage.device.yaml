@@ -1,0 +1,267 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.thermal_storage
+  names:
+    zh-CN: 蓄热储能罐
+    en-US: Thermal Energy Storage Tank
+  category: storage
+  tier: generic
+  tags:
+    - thermal-storage
+    - heat
+    - tank
+    - storage
+asset_origin: new
+properties:
+  capacity_kwh:
+    value: null
+    unit: kWh
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 储能容量
+        en-US: Storage capacity
+      description:
+        zh-CN: 蓄热罐额定储热能量上限 E_nom（单位：kWh），默认为 null（未预设规模），由水罐容积、工质比热与允许温差共同确定（如 100 m³ 水罐 30 ℃ 温差约储热 3488 kWh）。
+        en-US: Nominal thermal energy capacity E_nom (kWh). Defaults to null and is determined by tank volume, specific heat, and operating temperature delta.
+      impact:
+        zh-CN: 用于在谷电时段蓄热、峰电时段放热或平抑 CHP 昼夜热电不匹配；可在规划页作为优化变量求解最优容积。
+        en-US: Shifts heating from off-peak to peak periods or decouples CHP heat/power; can be optimized as a planning variable.
+  max_charge_kw:
+    value: null
+    unit: kW
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 最大蓄热功率
+        en-US: Maximum charging thermal power
+      description:
+        zh-CN: 蓄热侧换热器与循环水泵允许的最大蓄热输入功率上界（单位：kW），默认为 null（未预设规模），约束 0 ≤ heat_in[t] ≤ max_charge_kw。
+        en-US: Maximum thermal charging power ceiling limited by the charging heat exchanger and circulation pump (kW). Defaults to null and bounds 0 ≤ heat_in[t] ≤ max_charge_kw.
+      impact:
+        zh-CN: 与 max_discharge_kw 独立配置，支持蓄热与放热换热机组非对称选型（如谷电短时高功率蓄热、全天平稳放热）；规划优化时可独立设为容量变量。
+        en-US: Sized independently from max_discharge_kw to support asymmetric charging and discharging heat-exchanger/pump capacities; can be optimized independently as a planning variable.
+  max_discharge_kw:
+    value: null
+    unit: kW
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 最大放热功率
+        en-US: Maximum discharging thermal power
+      description:
+        zh-CN: 放热侧换热器与供热循环泵允许的最大放热输出功率上界（单位：kW），默认为 null（未预设规模），约束 0 ≤ heat_out[t] ≤ max_discharge_kw。
+        en-US: Maximum thermal discharging power ceiling limited by the discharging heat exchanger and supply pump (kW). Defaults to null and bounds 0 ≤ heat_out[t] ≤ max_discharge_kw.
+      impact:
+        zh-CN: 决定短时供热顶峰出力上限，与 max_charge_kw 独立配置以反映非对称充放换热设备造价与能力。
+        en-US: Limits peak heat supply output and is sized independently from max_charge_kw to reflect asymmetric charge/discharge exchanger capacities and capex.
+  charge_efficiency:
+    value: 0.96
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.5
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 充入效率
+        en-US: Charging efficiency
+      description:
+        zh-CN: 蓄热充入环节有效存入热量与输入热量的无量纲比值 η_ch（区间 [0.5, 1]），满足 ΔE_ch = heat_in[t]·η_ch·Δt。
+        en-US: Dimensionless ratio η_ch of stored heat to input heat during charging ([0.5, 1]), entering ΔE_ch = heat_in[t]·η_ch·Δt.
+      impact:
+        zh-CN: 按小数填写（96% 填 0.96）；常规保温水蓄热罐充入换热效率约 0.95～0.98。
+        en-US: Enter as a decimal (0.96 for 96%); insulated water tanks typically achieve 0.95–0.98.
+  discharge_efficiency:
+    value: 0.96
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.5
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 放出效率
+        en-US: Discharging efficiency
+      description:
+        zh-CN: 蓄热放出环节向热网供给热量与罐内减少热量的无量纲比值 η_dis（区间 [0.5, 1]），满足 ΔE_dis = (heat_out[t]/η_dis)·Δt。
+        en-US: Dimensionless ratio η_dis of heat delivered to heat withdrawn during discharging ([0.5, 1]), entering ΔE_dis = (heat_out[t]/η_dis)·Δt.
+      impact:
+        zh-CN: 按小数填写（96% 填 0.96）；反映放热换热与斜温层混合损失，常取 0.95～0.98。
+        en-US: Enter as a decimal (0.96 for 96%) capturing exchanger and thermocline mixing losses.
+  hourly_loss_rate:
+    value: 0.005
+    unit: 1/h
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 0.5
+    engineering_semantics:
+      label:
+        zh-CN: 小时散热损失率
+        en-US: Hourly standby loss rate
+      description:
+        zh-CN: 蓄热罐单位小时内因罐体散热损失的储热比例 α_loss（单位：1/h），与时间步长 step_duration 相乘后按 (1 − α_loss·Δt)·stored_energy[t−1] 衰减，与仿真分辨率无关。
+        en-US: Fractional thermal standing loss per hour α_loss (1/h), multiplied by step_duration as (1 − α_loss·Δt)·stored_energy[t−1] so behavior stays resolution-independent.
+      impact:
+        zh-CN: 常规保温水蓄热罐约取 0.001～0.005 1/h（每小时散热 0.1%～0.5%）；切换 15min / 30min / 1h 分辨率时无需手动改写。
+        en-US: Typical insulated water tanks range 0.001–0.005 1/h (0.1–0.5% loss per hour); no adjustment needed when switching between 15min, 30min, and 1h resolutions.
+  initial_soc:
+    value: 0.5
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 初始荷能状态
+        en-US: Initial state of charge
+      description:
+        zh-CN: 计算起点（t=0 之前）罐内初始蓄热量占额定容量的比例（无量纲，区间 [0, 1]）。
+        en-US: Initial stored thermal energy as a fraction of rated capacity before step t=0 (dimensionless, [0, 1]).
+      impact:
+        zh-CN: 须位于 [min_soc, max_soc] 内，全年或多年仿真常规取 0.5 即可。
+        en-US: Keep within [min_soc, max_soc]; 0.5 is standard for annual or multi-year runs.
+  min_soc:
+    value: 0.1
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 0.5
+    engineering_semantics:
+      label:
+        zh-CN: 最小荷能状态
+        en-US: Minimum state of charge
+      description:
+        zh-CN: 允许放热至的最低蓄热比例下限（无量纲，区间 [0, 0.5]），反映死水区或斜温层不可用底层热量。
+        en-US: Lower bound on stored thermal energy fraction (dimensionless, [0, 0.5]) reflecting dead volume or thermocline zone.
+      impact:
+        zh-CN: 常规水蓄热罐设 0.05～0.15，调高会减小有效蓄热温差空间。
+        en-US: Typical water tanks use 0.05–0.15; higher values shrink usable storage capacity.
+  max_soc:
+    value: 0.95
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.5
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 最大荷能状态
+        en-US: Maximum state of charge
+      description:
+        zh-CN: 允许蓄热至的最高蓄热比例上限（无量纲，区间 [0.5, 1]）。
+        en-US: Upper bound on stored thermal energy fraction (dimensionless, [0.5, 1]).
+      impact:
+        zh-CN: 常规水蓄热罐设 0.95～1.0，保留少量顶部安全裕度。
+        en-US: Typically 0.95–1.0 to retain a small thermal headroom margin.
+interfaces:
+  heat_in:
+    type: in
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: max_charge_kw
+    engineering_semantics:
+      label:
+        zh-CN: 蓄热输入
+        en-US: Heat charging input
+      description:
+        zh-CN: 蓄热罐从供热源或高温母线吸收的非负蓄热功率（单位：kW），满足 0 ≤ heat_in[t] ≤ max_charge_kw，且与 heat_out[t] 互斥（heat_in[t]·heat_out[t] = 0）。
+        en-US: Non-negative thermal charging power drawn from a heat source or higher-grade thermal bus (kW), bounded by 0 ≤ heat_in[t] ≤ max_charge_kw and mutually exclusive with heat_out[t] (heat_in[t]·heat_out[t] = 0).
+      direction:
+        zh-CN: 正值（+）表示热量流入蓄热罐蓄存。
+        en-US: Positive (+) draws heat into the storage tank.
+      impact:
+        zh-CN: 与 heat_out 拆分后，可独立约束非对称充热速率，并支持跨温压/跨级供热母线单向隔离（高品位热源充热、低品位供热母线放热，物理上防止反向窜流）。同温级单热网场景可将 heat_in 与 heat_out 同时连接至同一热母线。
+        en-US: Separating heat_in from heat_out supports independent asymmetric charging sizing and cross-temperature/pressure bus isolation (preventing reverse flow from a lower-grade bus back to a higher-grade bus); connect both ports to the same bus for single-level heating networks.
+  heat_out:
+    type: out
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: max_discharge_kw
+    engineering_semantics:
+      label:
+        zh-CN: 放热输出
+        en-US: Heat discharging output
+      description:
+        zh-CN: 蓄热罐向供热母线或热负荷释放的非负放热功率（单位：kW），满足 0 ≤ heat_out[t] ≤ max_discharge_kw，且与 heat_in[t] 互斥（heat_in[t]·heat_out[t] = 0）。
+        en-US: Non-negative thermal discharging power supplied to a heating bus or thermal load (kW), bounded by 0 ≤ heat_out[t] ≤ max_discharge_kw and mutually exclusive with heat_in[t] (heat_in[t]·heat_out[t] = 0).
+      direction:
+        zh-CN: 正值（+）表示蓄热罐向热母线放热供能。
+        en-US: Positive (+) discharges heat to the heating bus.
+      impact:
+        zh-CN: 可独立按放热换热器能力规划 max_discharge_kw，并在跨温级/跨压级热网中单向向下游母线供热而不允许回流，同时支持按放热量配置 interface_flow 维护费用或计量统计。
+        en-US: Allows independent max_discharge_kw sizing, unidirectional delivery to a downstream bus across temperature/pressure levels without reverse flow, and optional interface_flow maintenance or metering on discharge throughput.
+equations:
+  variables:
+    stored_energy:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+      initial:
+        expression: initial_soc * capacity_kwh
+    above_minimum:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+    below_maximum:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+  relations:
+    - id: charge_discharge_exclusivity
+      expression: 'heat_in[t] * heat_out[t] = 0'
+    - id: energy_update
+      expression: 'stored_energy[t] = (1 - hourly_loss_rate * step_duration) * stored_energy[t-1] + (heat_in[t] * charge_efficiency - heat_out[t] / discharge_efficiency) * step_duration'
+    - id: minimum_energy
+      expression: 'above_minimum[t] = stored_energy[t] - min_soc * capacity_kwh'
+    - id: maximum_energy
+      expression: 'below_maximum[t] = max_soc * capacity_kwh - stored_energy[t]'
+regional_economics:
+  CN-Mainland:
+    price_basis: tax_inclusive
+    construction:
+    - id: equipment
+      tax_category: equip_10y
+      linear:
+      - property: capacity_kwh
+        unit_cost:
+          value: '120'
+          unit: CNY/kWh
+      - property: max_charge_kw
+        unit_cost:
+          value: '75'
+          unit: CNY/kW
+      - property: max_discharge_kw
+        unit_cost:
+          value: '75'
+          unit: CNY/kW
+    maintenance:
+    - id: routine_om
+      kind: annual_constant
+      tax_category: om_service
+      property: capacity_kwh
+      unit_cost:
+        value: '3'
+        unit: CNY/kWh/a

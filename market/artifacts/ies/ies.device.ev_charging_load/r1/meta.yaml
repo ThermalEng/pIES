@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.ev_charging_load
+kind: device_model
+revision: 1
+name:
+  zh_cn: 有序充电负荷（到离场窗口）
+  en_us: Smart EV Charging Load (Arrival/Departure Window)
+description: Convex cumulative arrival/departure energy-envelope model for smart EV fleet charging scheduling.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

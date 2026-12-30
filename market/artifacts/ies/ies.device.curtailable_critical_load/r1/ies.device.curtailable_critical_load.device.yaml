@@ -1,0 +1,109 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.curtailable_critical_load
+  names:
+    zh-CN: 分级可削减关键负荷
+    en-US: Tiered Curtailable Critical Load
+  category: load
+  tier: generic
+  tags:
+    - critical-load
+    - curtailable
+    - unserved
+    - reliability
+    - load
+asset_origin: existing
+properties:
+  peak_power_kw:
+    value: null
+    unit: kW
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 设计峰值负荷
+        en-US: Design peak load
+      description:
+        zh-CN: 分级关键负荷节点的设计峰值功率标称常量（单位：kW）；实际逐时总需求由预定义序列 electricity_demand[t] 给出。
+        en-US: Nominal design peak load constant (kW); actual hourly total demand is governed by electricity_demand[t].
+      impact:
+        zh-CN: 仅作设计峰值记录或供财务/规划约束引用，不直接截断绑定的需求序列，常规可填负荷曲线最大值或留空。
+        en-US: Recorded for design reference or financial/planning expressions only; does not clip the bound demand curve. Leave unset or enter peak load.
+  min_served_ratio:
+    value: 0.0
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 一级不可削减保底供电比例
+        en-US: Tier-1 firm non-curtailable load fraction
+      description:
+        zh-CN: 每个时间步必须硬性保障的一级关键负荷占总需求 electricity_demand[t] 的无量纲比例（区间 [0, 1]），满足 electricity_in[t] ≥ min_served_ratio·electricity_demand[t]，其余部分允许按内部缺供变量 unserved[t] 削减。
+        en-US: Dimensionless Tier-1 firm load fraction ([0, 1]) that must be strictly served at every step (electricity_in[t] ≥ min_served_ratio·electricity_demand[t]), leaving the remaining Tier-2 portion curtailable via unserved[t].
+      impact:
+        zh-CN: 取 0.0 允许全量削减，便于 N-1 故障或极端缺电工况下完整量化缺供电量（unserved）；例如设 0.6 表示硬性保底 60% 一级负荷、仅允许在 40% 二级负荷范围内削减。
+        en-US: Set to 0.0 to allow full curtailment for N-1 or contingency deficit quantification via unserved; e.g., 0.6 enforces a hard 60% Tier-1 firm floor while permitting curtailment within the remaining 40% Tier-2 band.
+      example:
+        zh-CN: 例：0.6（60% 一级硬保底，40% 二级可削减）
+        en-US: "Example: 0.6 (60% Tier-1 firm floor, 40% Tier-2 curtailable)"
+interfaces:
+  electricity_in:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 实际供电输入
+        en-US: Served electricity input
+      description:
+        zh-CN: 负荷节点实际从能源母线获得的已供有功功率（单位：kW），满足 electricity_in[t] + unserved[t] = electricity_demand[t] 与 electricity_in[t] ≥ min_served_ratio·electricity_demand[t]。直接兼容 ies.evaluator.reliability@1.0.0 默认 load_variable_ids（electricity_in）与 unserved_variable_ids（unserved）。
+        en-US: Actual active power served from the energy bus (kW), satisfying electricity_in[t] + unserved[t] = electricity_demand[t] and electricity_in[t] ≥ min_served_ratio·electricity_demand[t]. Directly compatible with ies.evaluator.reliability@1.0.0 defaults (electricity_in + unserved).
+      direction:
+        zh-CN: 正值（+）表示功率由母线流入负荷节点。
+        en-US: Positive (+) flows from the energy bus into the load node.
+      impact:
+        zh-CN: 本原型不内置默认电价；为使优化器优先保供而非主动削减，可在设备实例经济配置或 FinanceOverrides 中为 electricity_in 附加单价为 V 的 VOLL/保供价值激励。代数恒等式 V·unserved = V·demand − V·served 在税前成立，或在两项采用完全一致的不征税结算科目与相同确认时点（如 FinanceOverrides 中同为非应税、同周期的流入与常数流出）时才与纯缺供净惩罚在税后 NPV 上精确等价；若把 electricity_in 记作应税售能收入而仅扣减年度常数，则无法消除增值税、所得税与跨期确认差异。针对工业蒸汽/供热 N-1 缺供分析，可在项目节点将 electricity_in 与 electricity_demand 载体同步切换为 steam_high 或 heat。
+        en-US: Economics-free by default; to incentivize serving load over curtailment, attach a VOLL / service-value incentive V on electricity_in. The algebraic identity V·unserved = V·demand - V·served holds pre-tax, or yields exact after-tax NPV equivalence only when both legs use matching non-taxable settlement categories and identical recognition timing (e.g., matching non-taxable FinanceOverrides inflow and constant outflow); recording served power as taxable sales revenue while subtracting an annual constant does not generally eliminate VAT, CIT, or timing differences. For industrial steam/heat N-1 deficit analysis, switch both electricity_in and electricity_demand carriers in the project node to steam_high or heat.
+  electricity_demand:
+    type: predefined
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 关键负荷总需求序列
+        en-US: Total critical demand series
+      description:
+        zh-CN: 每个时间步一级保底负荷与二级可削减负荷之和的总功率需求（单位：kW）；任意时刻实际供电 electricity_in[t] 与缺供 unserved[t] 之和严格等于本序列。
+        en-US: Total power demand combining Tier-1 firm and Tier-2 curtailable load at every step (kW); served power electricity_in[t] plus internal unserved[t] strictly equals this series.
+      impact:
+        zh-CN: 须绑定功率单位（kW）的需求 CSV；若为蒸汽或热力 N-1 缺供分析，将本接口与 electricity_in 载体同步切换为 steam_high 或 heat 后绑定对应负荷序列。
+        en-US: Bind a power-unit (kW) demand CSV; for steam or heat N-1 deficit analysis, switch both this port and electricity_in to steam_high or heat before binding the thermal load series.
+equations:
+  variables:
+    unserved:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+    firm_load_margin:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+  relations:
+    - id: load_balance
+      expression: 'unserved[t] = electricity_demand[t] - electricity_in[t]'
+    - id: firm_floor
+      expression: 'firm_load_margin[t] = electricity_in[t] - min_served_ratio * electricity_demand[t]'

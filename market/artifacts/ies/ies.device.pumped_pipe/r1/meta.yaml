@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.pumped_pipe
+kind: device_model
+revision: 1
+name:
+  zh_cn: 含泵输配管道
+  en_us: Pumped Transport Pipeline
+description: Capacity-bounded thermal distribution pipeline with proportional transmission loss and circulation pump electric power consumption.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

@@ -1,0 +1,225 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.buffered_process_load
+  names:
+    zh-CN: 缓冲连续工艺负荷
+    en-US: Buffered Continuous Process Load
+  category: load
+  tier: generic
+  tags:
+    - flexible-load
+    - process-load
+    - buffer
+    - thermal-inertia
+    - load
+asset_origin: existing
+properties:
+  rated_power_kw:
+    value: null
+    unit: kW
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 额定最大输入功率
+        en-US: Rated maximum process input power
+      description:
+        zh-CN: 连续工艺装置或冷库/温控负荷允许的最大输入功率上界 P_rated（单位：kW），同时作为 electricity_in[t] 上界与最小连续出力比例的基准值。
+        en-US: Maximum allowable process input power P_rated (kW), serving as both the upper bound on electricity_in[t] and the basis for minimum continuous turndown.
+      impact:
+        zh-CN: 须不小于稳态工艺平均需求除以转换效率，且保留一定向上裕度以便在谷电或高新能源时段向缓冲带预充能量。
+        en-US: Must exceed baseline process demand divided by conversion efficiency with headroom to pre-charge the buffer during off-peak or high-renewable periods.
+  min_power_ratio:
+    value: 0.0
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 最小连续运行负荷率
+        en-US: Minimum continuous turndown ratio
+      description:
+        zh-CN: 工艺装置连续稳定运行所需的最小输入功率占额定功率比例 α_min（无量纲，区间 [0, 1]），满足 electricity_in[t] ≥ α_min·P_rated。
+        en-US: Minimum continuous operating input power fraction α_min of rated_power_kw (dimensionless, [0, 1]), enforcing electricity_in[t] ≥ α_min·P_rated.
+      impact:
+        zh-CN: 取 0.0 表示允许任意下调至停机；对于电解、连续化工或压缩制冷等不可完全停机的连续产线，可设为 0.3～0.7 表达最小稳态负荷约束。
+        en-US: Set to 0.0 if full turndown to zero is allowed; set to 0.3–0.7 for continuous chemical, electrolysis, or refrigeration lines that cannot shut off.
+  buffer_capacity_kwh:
+    value: null
+    unit: kWh
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 有效缓冲带能量容量
+        en-US: Usable buffer energy capacity
+      description:
+        zh-CN: 工艺中间料仓、冷库热惯性或建筑围护结构可等效利用的标称缓冲能量容量 E_buf（单位：kWh），与上下死区比例共同决定可用调节能量窗口。
+        en-US: Nominal usable thermal-inertia or intermediate-inventory energy buffer capacity E_buf (kWh), defining the flexible deadband window together with min/max buffer ratios.
+      impact:
+        zh-CN: 决定工艺负荷可向低谷平移的能量规模；例如冷库热容 C·ΔT 或中间储罐等效电量，容量为 0 时退化为无缓冲刚性工艺负荷。
+        en-US: Governs how much energy can be time-shifted across periods (e.g., cold-storage thermal mass C·ΔT or intermediate tank inventory); setting 0 reduces to a rigid process load.
+  conversion_efficiency:
+    value: 1.0
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.1
+      maximum: 1.0
+    engineering_semantics:
+      label:
+        zh-CN: 工艺能量转换效率
+        en-US: Process energy conversion efficiency
+      description:
+        zh-CN: 输入功率转化为有效缓冲带能量的无量纲效率系数 η（区间 [0.1, 1.0]），进入缓冲能量平衡 ΔE = (electricity_in[t]·η − process_demand[t])·Δt。
+        en-US: Dimensionless conversion efficiency η ([0.1, 1.0]) from input power into buffered process energy, entering ΔE = (electricity_in[t]·η − process_demand[t])·Δt.
+      impact:
+        zh-CN: 若 process_demand 已按输入侧等效功率折算则保持 1.0；若 process_demand 按工艺终端有效需求给出，则按实际单级转换效率填写（如 0.85～0.98）。
+        en-US: Keep at 1.0 when process_demand is already expressed in input-equivalent power; otherwise enter the process conversion efficiency (e.g., 0.85–0.98).
+  hourly_loss_rate:
+    value: 0.0
+    unit: 1/h
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 0.5
+    engineering_semantics:
+      label:
+        zh-CN: 缓冲带小时自耗散率
+        en-US: Hourly buffer standby dissipation rate
+      description:
+        zh-CN: 缓冲带单位小时内的自然散热、漏冷或库存损耗比例 α_loss（单位：1/h），按 (1 − α_loss·step_duration)·buffer_energy[t−1] 衰减，与步长分辨率无关。
+        en-US: Fractional hourly thermal leakage or standing loss rate α_loss (1/h) applied as (1 − α_loss·step_duration)·buffer_energy[t−1], invariant to time-step resolution.
+      impact:
+        zh-CN: 中间物料库存缓冲常取 0.0；冷库或温控建筑热惯性可取 0.01～0.05 1/h 反映保温漏热，抑制跨多日不合理提前预冷/预热。
+        en-US: Typically 0.0 for physical intermediate inventory; use 0.01–0.05 1/h for cold storage or thermal mass to model envelope heat gain/loss.
+  initial_buffer_ratio:
+    value: 0.5
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 初始缓冲带填充比例
+        en-US: Initial buffer fill ratio
+      description:
+        zh-CN: 计算起点（t=0 之前）缓冲带初始能量占 buffer_capacity_kwh 的无量纲比例（区间 [0, 1]），确定 buffer_energy[-1] = initial_buffer_ratio·buffer_capacity_kwh。
+        en-US: Initial buffer energy fraction prior to step t=0 (dimensionless, [0, 1]), setting buffer_energy[-1] = initial_buffer_ratio·buffer_capacity_kwh.
+      impact:
+        zh-CN: 须位于 [min_buffer_ratio, max_buffer_ratio] 死区范围内；常规长周期仿真取 0.5（中位温度或半仓状态）即可。
+        en-US: Keep within [min_buffer_ratio, max_buffer_ratio]; 0.5 (mid-band temperature or half-full inventory) is standard for long horizons.
+  min_buffer_ratio:
+    value: 0.0
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 缓冲带允许下限比例
+        en-US: Minimum allowable buffer ratio
+      description:
+        zh-CN: 任意时间步缓冲带能量允许下降到的最低比例下限（无量纲，区间 [0, 1]），约束 buffer_energy[t] ≥ min_buffer_ratio·buffer_capacity_kwh。
+        en-US: Lower deadband fraction on buffered energy at every step (dimensionless, [0, 1]), enforcing buffer_energy[t] ≥ min_buffer_ratio·buffer_capacity_kwh.
+      impact:
+        zh-CN: 对应温控区间的极限安全边界或最小安全库存；须不大于 max_buffer_ratio，调高会收窄可调节缓冲深度。
+        en-US: Represents the minimum safety inventory or thermal deadband floor; must not exceed max_buffer_ratio, and higher values narrow usable flexibility.
+  max_buffer_ratio:
+    value: 1.0
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 缓冲带允许上限比例
+        en-US: Maximum allowable buffer ratio
+      description:
+        zh-CN: 任意时间步缓冲带能量允许上升到的最高比例上限（无量纲，区间 [0, 1]），约束 buffer_energy[t] ≤ max_buffer_ratio·buffer_capacity_kwh。
+        en-US: Upper deadband fraction on buffered energy at every step (dimensionless, [0, 1]), enforcing buffer_energy[t] ≤ max_buffer_ratio·buffer_capacity_kwh.
+      impact:
+        zh-CN: 对应温控过冷/过热上限或料仓满容上限；(max_buffer_ratio − min_buffer_ratio)·buffer_capacity_kwh 即为实际有效可移峰能量死区。
+        en-US: Represents thermal over-cooling/over-heating ceiling or full silo limit; (max_buffer_ratio − min_buffer_ratio)·buffer_capacity_kwh gives the usable deadband.
+interfaces:
+  electricity_in:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: rated_power_kw
+    engineering_semantics:
+      label:
+        zh-CN: 工艺能源输入
+        en-US: Process energy input
+      description:
+        zh-CN: 连续工艺负荷从能源母线吸收的实际调制功率（默认电载体，单位：kW），受 [min_power_ratio·rated_power_kw, rated_power_kw] 连续调节区间约束。
+        en-US: Actual modulated input power drawn by the buffered process from the energy bus (default electricity carrier, kW), bounded within [min_power_ratio·rated_power_kw, rated_power_kw].
+      direction:
+        zh-CN: 正值（+）表示能量功率由母线流入连续工艺负荷节点。
+        en-US: Positive (+) flows from the energy bus into the buffered process load.
+      impact:
+        zh-CN: 默认连接交流电母线；针对供热、制冷、低压蒸汽或氢能缓冲工艺，可在项目节点中将 electricity_in 与 process_demand 的载体同步切换为 heat、cool、steam_low 或 hydrogen。
+        en-US: Defaults to the electric bus; for thermal or chemical buffered processes, switch both electricity_in and process_demand carriers in the project node to heat, cool, steam_low, or hydrogen.
+  process_demand:
+    type: predefined
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 工艺基准消耗功率序列
+        en-US: Baseline continuous process withdrawal rate
+      description:
+        zh-CN: 连续工艺末端或温控空间在每个时间步的基准能量消耗速率（单位：kW），代表从缓冲带持续支取的等效功率负荷。
+        en-US: Baseline continuous rate of energy withdrawal from the process buffer at every step (kW), representing underlying production or thermal demand.
+      impact:
+        zh-CN: 须绑定与 electricity_in 载体及物理量纲一致的功率序列（单位 kW），优化器可通过调节缓冲带水位在死区内解耦瞬时输入与工艺基准消耗。
+        en-US: Bind a kW-unit demand series matching the carrier of electricity_in; the optimizer decouples instantaneous input from baseline consumption within the buffer deadband.
+equations:
+  variables:
+    buffer_energy:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+      initial:
+        expression: initial_buffer_ratio * buffer_capacity_kwh
+    above_min_power:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+    above_min_buffer:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+    below_max_buffer:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+  relations:
+    - id: min_power_limit
+      expression: 'above_min_power[t] = electricity_in[t] - min_power_ratio * rated_power_kw'
+    - id: buffer_update
+      expression: 'buffer_energy[t] = (1 - hourly_loss_rate * step_duration) * buffer_energy[t-1] + (electricity_in[t] * conversion_efficiency - process_demand[t]) * step_duration'
+    - id: min_buffer_limit
+      expression: 'above_min_buffer[t] = buffer_energy[t] - min_buffer_ratio * buffer_capacity_kwh'
+    - id: max_buffer_limit
+      expression: 'below_max_buffer[t] = max_buffer_ratio * buffer_capacity_kwh - buffer_energy[t]'

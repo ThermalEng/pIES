@@ -1,0 +1,308 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.battery
+  names:
+    zh-CN: 电池储能
+    en-US: Battery Storage
+  category: storage
+  tier: generic
+  tags:
+    - battery
+    - ess
+    - electricity
+    - storage
+asset_origin: new
+properties:
+  capacity_kwh:
+    value: null
+    unit: kWh
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 储能容量
+        en-US: Storage capacity
+      description:
+        zh-CN: 电池储能系统额定储能量上限 E_nom（单位：kWh），默认为 null（未预设规模），计算前须设定固定数值或在规划页设为容量优化变量；与 capacity_retention[t] 及最小/最大荷电状态共同决定实时可用能量窗口 [min_soc·E_nom·capacity_retention[t], max_soc·E_nom·capacity_retention[t]]。
+        en-US: Rated nominal energy storage capacity E_nom (kWh). Defaults to null and must be configured as a fixed value or capacity planning variable before calculation; together with capacity_retention[t] and SOC bounds, it defines the usable energy window [min_soc·E_nom·capacity_retention[t], max_soc·E_nom·capacity_retention[t]].
+      impact:
+        zh-CN: 决定可移峰填谷的总电量；容量规划优化时可将该参数设为规划变量，按实际电池舱标称电量填写（如 2 MWh 填 2000）。
+        en-US: Governs total peak-shaving energy capacity; can be set as a capacity planning variable (e.g., enter 2000 for a 2 MWh container).
+  rated_power_kw:
+    value: null
+    unit: kW
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 额定充放功率
+        en-US: Rated charge and discharge power
+      description:
+        zh-CN: 单台双向变流器（PCS）的额定有功功率上界 P_rated（单位：kW），默认为 null（未预设规模），计算前须设定固定数值或设为容量优化变量。直接约束放电功率 discharge_out[t] ≤ P_rated，并与 charge_power_ratio 共同约束充电功率 charge_in[t] ≤ P_rated·charge_power_ratio。
+        en-US: Single bidirectional PCS rated active power ceiling P_rated (kW). Defaults to null and must be set as a fixed value or planning variable before calculation; directly bounds discharge_out[t] ≤ P_rated and, combined with charge_power_ratio, bounds charge_in[t] ≤ P_rated·charge_power_ratio.
+      impact:
+        zh-CN: 决定削峰降需量的最大瞬时功率能力及 PCS 造价基准；常规工商业 2 小时储能系统通常按容量/功率 = 2h 配置（如 1000 kWh 配 500 kW）。
+        en-US: Sets maximum instantaneous peak-shaving power and PCS capex basis; typical 2-hour C&I systems pair 500 kW PCS with 1000 kWh capacity.
+  charge_power_ratio:
+    value: 1.0
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.1
+      maximum: 1.0
+    engineering_semantics:
+      label:
+        zh-CN: 最大充电功率比例
+        en-US: Charge power ratio
+      description:
+        zh-CN: 最大允许充电功率与双向 PCS 额定功率 rated_power_kw 的无量纲比值（区间 [0.1, 1.0]），满足 charge_in[t] ≤ rated_power_kw·charge_power_ratio。
+        en-US: "Dimensionless ratio of maximum charging power to rated_power_kw ([0.1, 1.0]), enforcing charge_in[t] ≤ rated_power_kw·charge_power_ratio."
+      impact:
+        zh-CN: 默认 1.0 表示对称充放 PCS；当电芯或 BMS 限制慢充快放（如 0.5C 充电 / 1C 放电）时设为 0.5，无需额外增加独立充电功率规划变量。
+        en-US: Defaults to 1.0 for symmetric PCS ratings; set to 0.5 for asymmetric C-rate limits (e.g., 0.5C charge / 1C discharge) without adding a second PCS sizing variable.
+      example:
+        zh-CN: 例：1.0（对称充放）或 0.5（0.5C 充电 / 1C 放电）
+        en-US: "Example: 1.0 (symmetric) or 0.5 (0.5C charge / 1C discharge)"
+  charge_efficiency:
+    value: 0.95
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.5
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 充入效率
+        en-US: Charging efficiency
+      description:
+        zh-CN: 交流/直流充电输入电能转化为电池内部存储能量的单程能量效率 η_ch（无量纲，区间 [0.5, 1]），满足 ΔE_ch = charge_in[t]·η_ch·Δt。
+        en-US: One-way charging efficiency η_ch (dimensionless, [0.5, 1]), entering ΔE_ch = charge_in[t]·η_ch·Δt.
+      impact:
+        zh-CN: 按小数填写（95% 填 0.95）；磷酸铁锂储能含 PCS 单程效率通常取 0.92～0.96，往返效率约 η_ch × η_dis（0.85～0.92）。
+        en-US: Enter as a decimal (0.95 for 95%); LFP systems with PCS typically range 0.92–0.96 one-way (85–92% round-trip).
+      example:
+        zh-CN: 例：0.95（表示 95%）
+        en-US: "Example: 0.95 (95%)"
+  discharge_efficiency:
+    value: 0.95
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.5
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 放出效率
+        en-US: Discharging efficiency
+      description:
+        zh-CN: 电池内部释放能量转化为输出端口电能的单程能量效率 η_dis（无量纲，区间 [0.5, 1]），满足 ΔE_dis = (discharge_out[t]/η_dis)·Δt。
+        en-US: One-way discharging efficiency η_dis (dimensionless, [0.5, 1]), entering ΔE_dis = (discharge_out[t]/η_dis)·Δt.
+      impact:
+        zh-CN: 按小数填写（95% 填 0.95）；与充入效率共同决定峰谷套利所需的最低电价差门槛（需满足峰价/谷价 > 1/(η_ch·η_dis) 才具套利空间）。
+        en-US: Enter as a decimal (0.95 for 95%); together with charging efficiency, sets the minimum peak-to-valley tariff ratio needed for profitable arbitrage.
+  initial_soc:
+    value: 0.5
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 初始荷能状态
+        en-US: Initial state of charge
+      description:
+        zh-CN: 计算起点（t=0 之前）电池已存储能量占额定容量的初始荷电比例 SOC_0（无量纲，区间 [0, 1]），初始化 stored_energy[-1] = SOC_0·E_nom。
+        en-US: Initial state of charge fraction SOC_0 prior to step t=0 (dimensionless, [0, 1]), initializing stored_energy[-1] = SOC_0·E_nom.
+      impact:
+        zh-CN: 须落在 [min_soc, max_soc] 区间内，常规长周期仿真取 0.5（半电状态）即可，对多年总收益影响极小。
+        en-US: Keep within [min_soc, max_soc]; 0.5 (half-charged) is standard and has negligible impact on multi-year economics.
+  min_soc:
+    value: 0.1
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 0.5
+    engineering_semantics:
+      label:
+        zh-CN: 最小荷能状态
+        en-US: Minimum state of charge
+      description:
+        zh-CN: 任意时间步允许放电至的最低荷电比例下限 SOC_min（无量纲，区间 [0, 0.5]），满足 stored_energy[t] ≥ SOC_min·E_nom·capacity_retention[t]。
+        en-US: "Lower bound SOC_min on stored energy fraction at every step (dimensionless, [0, 0.5]): stored_energy[t] ≥ SOC_min·E_nom·capacity_retention[t]."
+      impact:
+        zh-CN: 防止过放损伤电池寿命；磷酸铁锂电池通常设 0.1（保留 10% 浅放裕度），调高会减少可用有效电量。
+        en-US: Prevents deep-discharge degradation; LFP systems typically use 0.1 (10% reserve), while higher values reduce usable capacity.
+  max_soc:
+    value: 0.9
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.5
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 最大荷能状态
+        en-US: Maximum state of charge
+      description:
+        zh-CN: 任意时间步允许充电至的最高荷电比例上限 SOC_max（无量纲，区间 [0.5, 1]），满足 stored_energy[t] ≤ SOC_max·E_nom·capacity_retention[t]。
+        en-US: "Upper bound SOC_max on stored energy fraction at every step (dimensionless, [0.5, 1]): stored_energy[t] ≤ SOC_max·E_nom·capacity_retention[t]."
+      impact:
+        zh-CN: 防止过充并延长循环寿命；通常设 0.9～0.95，与 min_soc 之差（max_soc − min_soc）即为实际可用放电深度（DOD）。
+        en-US: Prevents overcharging; typically 0.9–0.95, with (max_soc − min_soc) determining usable depth of discharge (DOD).
+  cycle_life:
+    value: 6000
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 100
+      maximum: 20000
+    engineering_semantics:
+      label:
+        zh-CN: 循环寿命
+        en-US: Cycle life
+      description:
+        zh-CN: 电池系统额定等效全充全放循环次数参考值（无量纲标称技术常量）。
+        en-US: Nominal rated equivalent full charge-discharge cycle life of the battery system (dimensionless technical constant).
+      impact:
+        zh-CN: 供规划约束、全周期换芯计划或按度电循环磨损计费参考（磷酸铁锂电芯常规 6000～10000 次）。注意：若在 discharge_out 上配置按电量循环磨损费（interface_flow），请勿与默认第 10 年整包换芯支出（annual_series 的 cell_replacement）同时启用，以免重复计提老化成本。
+        en-US: Reference for planning, replacement schedules, or per-kWh cycling wear (typically 6000–10000 cycles for LFP). Do NOT double-count per-kWh cycling wear (interface_flow on discharge_out) together with year-10 full cell replacement (annual_series cell_replacement).
+interfaces:
+  charge_in:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: rated_power_kw
+    engineering_semantics:
+      label:
+        zh-CN: 充电输入
+        en-US: Charge input
+      description:
+        zh-CN: 电池储能系统从电母线吸收的非负充电有功功率（单位：kW），满足 0 ≤ charge_in[t] ≤ rated_power_kw·charge_power_ratio，且与 discharge_out[t] 互斥（charge_in[t]·discharge_out[t] = 0）。
+        en-US: Non-negative active charging power drawn from the electric bus (kW), bounded by 0 ≤ charge_in[t] ≤ rated_power_kw·charge_power_ratio and mutually exclusive with discharge_out[t] (charge_in[t]·discharge_out[t] = 0).
+      direction:
+        zh-CN: 正值（+）表示电能流入电池充电。
+        en-US: Positive (+) draws charging power into the battery.
+      impact:
+        zh-CN: 与 discharge_out 双端口拆分后，可对非负单向端口配置基于 interface_flow 的非负度电循环磨损运维费（放电补贴等正向现金流入须经项目 FinanceOverrides.amounts 引用 device_flow 并绑定 direction=inflow 的 cash_movements 表达，不得写成负维护费），并支持跨交直流母线单向耦合（如直流侧光伏充电、交流侧放电）。常规交流储能请将 charge_in 与 discharge_out 同时连接至同一电母线。
+        en-US: Separating charge_in and discharge_out supports non-negative per-kWh interface_flow cycling wear maintenance fees, cross-bus AC/DC coupling, and discharge subsidies via project FinanceOverrides.amounts (device_flow) paired with an inflow cash_movements entry (maintenance unit_cost must remain non-negative). For standard AC storage, connect both ports to the same electric bus.
+  discharge_out:
+    type: out
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: rated_power_kw
+    engineering_semantics:
+      label:
+        zh-CN: 放电输出
+        en-US: Discharge output
+      description:
+        zh-CN: 电池储能系统向电母线供给的非负放电有功功率（单位：kW），满足 0 ≤ discharge_out[t] ≤ rated_power_kw，且与 charge_in[t] 互斥（charge_in[t]·discharge_out[t] = 0）。
+        en-US: Non-negative active discharging power supplied to the electric bus (kW), bounded by 0 ≤ discharge_out[t] ≤ rated_power_kw and mutually exclusive with charge_in[t] (charge_in[t]·discharge_out[t] = 0).
+      direction:
+        zh-CN: 正值（+）表示电池向母线放电供电。
+        en-US: Positive (+) discharges active power to the electric bus.
+      impact:
+        zh-CN: 可直接绑定非负 interface_flow 放电循环磨损维护费，或通过项目 FinanceOverrides.amounts（device_flow）配 direction=inflow 的 cash_movements 计入度电放电补贴（维护费单价须为非负，不可用负维护费表示补贴），也可实现跨 AC/DC 母线耦合。注意：若在此端口配置按度电循环磨损费（interface_flow），须移除或归零默认第 10 年整包换芯费用（annual_series 的 cell_replacement），避免重复计入电池老化成本。
+        en-US: "Supports non-negative per-kWh interface_flow cycling wear maintenance fees on discharge_out, discharge subsidies via FinanceOverrides.amounts (device_flow) + inflow cash_movements (never negative maintenance), and cross-bus AC/DC coupling. Warning: if configuring per-kWh cycling wear via interface_flow on discharge_out, disable or zero out year-10 full cell_replacement (annual_series) so aging cost is not double-counted."
+  capacity_retention:
+    type: predefined
+    carrier: environment
+    unit: '1'
+    valid_range:
+      minimum: 0.1
+      maximum: 1.0
+    engineering_semantics:
+      label:
+        zh-CN: 容量保持率
+        en-US: Capacity retention ratio
+      description:
+        zh-CN: 电池随运行年限变化的可用容量保持率（SOH 系数，无量纲，区间 [0.1, 1.0]），按 min_soc·capacity_kwh·capacity_retention[t] ≤ stored_energy[t] ≤ max_soc·capacity_kwh·capacity_retention[t] 缩放有效能量上下界。默认常值 1.0，支持切换为逐月（monthly）或全周期序列（data_full）刻画容量衰减。
+        en-US: Time-varying battery capacity retention ratio (SOH factor, dimensionless, [0.1, 1.0]) scaling the usable energy bounds as min_soc·capacity_kwh·capacity_retention[t] ≤ stored_energy[t] ≤ max_soc·capacity_kwh·capacity_retention[t]. Defaults to constant 1.0; switchable to monthly or data_full to model multi-year capacity fade.
+      impact:
+        zh-CN: 保持默认常值 1.0 即不计容量逐年衰减；多年全生命周期规划可绑定逐年递减序列（如年衰 2%：首年 1.0 降至第 10 年 0.80）以精确反映中后期可调峰容量收缩。注意：与 ies.evaluator.reliability@1.0.0 联用时，该评价器的 emergency_min_soc 应急底线按额定容量 capacity_kwh 计，而本设备运行期 SOC 上下界按 capacity_kwh·capacity_retention[t] 缩放，衰减场景下解读保供余量时须留意该口径差异。
+        en-US: "Keep default constant 1.0 to omit degradation, or bind a declining multi-year series (e.g., 1.0 down to 0.80 by year 10) to capture capacity fade in multi-year planning. Note: when paired with ies.evaluator.reliability@1.0.0, that evaluator computes emergency_min_soc against nominal capacity_kwh whereas this device scales operating SOC bounds by capacity_kwh·capacity_retention[t]."
+      example:
+        zh-CN: 例：1.0（无衰减常值）或随运营年递减的 1.0 → 0.80 序列
+        en-US: "Example: 1.0 (constant) or a declining series from 1.0 to 0.80"
+equations:
+  variables:
+    stored_energy:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+      initial:
+        expression: initial_soc * capacity_kwh
+    above_minimum:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+    below_maximum:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+    charge_power_margin:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+  relations:
+    - id: charge_discharge_exclusivity
+      expression: 'charge_in[t] * discharge_out[t] = 0'
+    - id: charge_power_limit
+      expression: 'charge_power_margin[t] = rated_power_kw * charge_power_ratio - charge_in[t]'
+    - id: energy_update
+      expression: 'stored_energy[t] = stored_energy[t-1] + (charge_in[t] * charge_efficiency - discharge_out[t] / discharge_efficiency) * step_duration'
+    - id: minimum_energy
+      expression: 'above_minimum[t] = stored_energy[t] - min_soc * capacity_kwh * capacity_retention[t]'
+    - id: maximum_energy
+      expression: 'below_maximum[t] = max_soc * capacity_kwh * capacity_retention[t] - stored_energy[t]'
+predefined_interfaces:
+  capacity_retention:
+    mode: constant
+    value: 1.0
+regional_economics:
+  CN-Mainland:
+    price_basis: tax_inclusive
+    construction:
+    - id: equipment
+      tax_category: equip_10y
+      linear:
+      - property: capacity_kwh
+        unit_cost:
+          value: '1100'
+          unit: CNY/kWh
+      - property: rated_power_kw
+        unit_cost:
+          value: '350'
+          unit: CNY/kW
+    maintenance:
+    - id: routine_om
+      kind: annual_constant
+      tax_category: om_service
+      property: capacity_kwh
+      unit_cost:
+        value: '22'
+        unit: CNY/kWh/a
+    - id: cell_replacement
+      kind: annual_series
+      tax_category: overhaul_10y
+      property: capacity_kwh
+      schedule:
+        '10':
+          value: '520'
+          unit: CNY/kWh

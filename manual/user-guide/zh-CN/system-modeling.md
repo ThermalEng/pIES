@@ -62,13 +62,13 @@
 
 官方“储能”设备支持同时将 `capacity_kwh`（kWh）与 `rated_power_kw`（kW）交由规划配置优化。初始电量会随优化求得的容量按初始 SOC 比例同步缩放。软件不自动假设储能时长上限或终期电量要求，如需此类边界请在“规划配置”中显式填写。
 
-### 官方 `r4` 设备原型默认假设说明
+### 官方设备原型默认假设与 `r5` 升级说明
 
-使用当前官方 `r4` 设备原型建模时，请注意以下默认假设与适用边界（如需修改，可在节点侧栏「经济参数」或解锁「高级（端口与方程）」后就地定制）：
+使用官方设备原型建模时，请注意以下默认假设与适用边界（既有项目通过 Copy-on-Drop 保留克隆时的历史 `r4` 节点；新建或替换节点可直接选用 `r5` / 新增工业与柔性负荷原型，或在节点侧栏「经济参数」与「高级（端口与方程）」中就地定制）：
 
-- **`ies.device.battery`（`r4`，电池储能）**：规模属性 `capacity_kwh` 与 `rated_power_kw` 默认均为 `null`（运行前须填写具体数值或在“规划配置”设为规划变量）；自带中国大陆 `CN-Mainland` 含税参考造价与运维预设（建设费 `1100 CNY/kWh` + `350 CNY/kW`，日常运维 `22 CNY/kWh/a`，第 10 年电芯更换 `520 CNY/kWh`）。其 `cycle_life: 6000` 为参考技术常量，不直接进入步方程或度电循环磨损；`r4` 仅暴露单个 `bidirectional` 双向 `electricity` 端口，因此无法直接绑定按单向充/放电量计取的 `interface_flow` 度电磨损费，且有效容量与充放循环次数无内生衰减耦合。
-- **`ies.device.heat_pump`（`r4`，热泵）**：技术方程为 `heat_out[t] = electricity_in[t] * cop[t]`（`cop` 默认常值 `3.2`，可改 `monthly` 或 `data_full`），**默认假设环境热源充足**，未设置受限源侧热流端口或可用余热上限。若用于数据中心冷却水、工业循环水等**受限余热回收**场景，请在节点「高级（端口与方程）」补充受限源侧热流输入端口及能量守恒 $Q_{\text{out}} = P_{\text{el}} + Q_{\text{source}}$，防止热泵出力超出可用余热与输入电功率之和。
-- **`ies.device.transport_pipe`（`r4`，传输管道）**：技术方程为 `heat_out[t] = heat_in[t] * (1 - loss_rate)`（默认管损率 `0.02`），**默认无输送流量/功率上限**（`heat_in` / `heat_out` 上界均为 `null`）且**不含循环泵电耗端口**。当支线管径瓶颈或循环泵耗电会影响方案结论时，请在节点「高级（端口与方程）」为管道端口补充有限 `valid_range.maximum`（或 `{property_ref: ...}`）及相应电耗关系。
+- **`ies.device.battery`（`r5` 升级 / `r4` 兼容，电池储能）**：`r5` 统一升版为 `charge_in` + `discharge_out` 双单向端口，保留单一双向 PCS 规模参数 `rated_power_kw` 与默认 `1.0` 的 `charge_power_ratio`（支持不对称充放倍率），并新增默认常值 `1.0` 的预定义容量保持率序列 `capacity_retention`；可直接对 `discharge_out` 配置基于 `maintenance`（`interface_flow`）的非负度电循环磨损费，或经项目 `FinanceOverrides.amounts`（`device_flow`）配 `direction: inflow` 的 `cash_movements` 计入放电补贴（维护单价须为非负，不得写成负维护费），并支持跨交直流母线连接（注意勿将度电磨损费与 `CN-Mainland` 预设中的第 10 年全额电芯更换费 `520 CNY/kWh` 重复计取）。`capacity_kwh` 与 `rated_power_kw` 默认均为 `null`（运行前须填写数值或设为规划变量）。旧项目中的 `r4` 单双向口节点继续原样兼容。
+- **`ies.device.heat_pump`（`r4`，环境源热泵）与 `ies.device.waste_heat_pump`（`r1`，余热源热泵）**：`heat_pump@r4` 仅建模 `heat_out[t] = electricity_in[t] * cop[t]`，**默认假设环境热源充足**；若用于数据中心冷却水、工业循环水等**受限余热回收**场景，请直接选用 `ies.device.waste_heat_pump`（强制同时满足 $Q_{\text{out}} = P_{\text{el}} \cdot \text{COP}$ 与 $Q_{\text{out}} = P_{\text{el}} + Q_{\text{source}}$，通过 `waste_heat_in` 端口受限于真实可用余热上限）。
+- **`ies.device.transport_pipe`（`r5` 升级 / `r4` 兼容，传输管道）与 `ies.device.pumped_pipe`（`r1`，含泵输配管道）**：`transport_pipe@r5` 新增输送容量上限 `rated_capacity_kw`（默认 `null`，不引入未连接即锁零的电端口），用于表达蒸汽或热网支线管径瓶颈；若需同时计入循环水泵电耗，请选用独立的 `ies.device.pumped_pipe`（含 `electricity_in` 端口与 `pump_power_ratio`）。旧项目中的 `r4` 节点仍保持无流量上界语义不变。
 
 ### 设备复制、另存为原型与“扩展中心（模型与算法）”
 
@@ -78,10 +78,14 @@
    - **「我的创作/草稿」**（默认页签）：创建或编辑全局自包含设备原型 YAML（`user.<public_namespace>.device.<slug>`，必填 `category`，可选 `tier` 默认 `generic`），支持**无副作用静态校验**（YAML 与 `.device.zip` 设备包）、本地 `.device.yaml` / `.device.zip` 导入与 `.device.zip` 导出、`.algorithm.zip` 插件包上传与实时构建/审批状态诊断；配置开启公开市场网关时，可在同意公开维护者联系邮箱后通过一次性邮箱验证码向公开市场投稿。
    - **「市场与已安装」**：统一浏览设备原型与算法插件（三态标识：**远端** / **本地（未安装）** / **本地（已安装）**），设备模型子页签支持按**分类（`category`）、层级（`tier`）、载能（`carrier`）与是否含默认经济（`has_economics`）**多维筛选、查看默认地区经济摘要与地区旗帜徽标（系统建模左侧候选选框与设备库抽屉保持简洁不展示地区 Emoji；画布节点右侧「经济参数」仅按需在顶部提供可折叠只读「其他地区参考报价」）以及切换“置顶 / 选框常驻”，并在二级详情页展示完整端口/方程/分地区经济参数与说明配图；管理员关闭本地审批或审批通过并构建就绪后方可安装启用，停用/未就绪制品自动隐藏不可用的安装按钮。
 4. **官方工程参考设备模型（`pIES-Market` `ies.device.*`）**：
-   - `ies.device.chp`：燃气热电联产机组（`gas_in` `m³/h` → `electric_out` + `heat_out` `kW`）；
-   - `ies.device.thermal_storage`：蓄热/蓄冷水罐（`heat` 双向端口与带初值比例约束的 `stored_energy` 状态）；
-   - `ies.device.absorption_chiller`：热驱动吸收式制冷机（`heat_in` + `electricity_in` → `cool_out` `kW`）；
-   - `ies.device.wind_turbine`：风电机组（基于 `predefined` 风电出力系数输入计算 `electric_out` `kW`）。
+   - `ies.device.chp`（`r5`）：燃气热电联产机组（含抽背线性多边形电热可行域、综合效率热力学上限与逐时爬坡约束）；
+   - `ies.device.thermal_storage`（`r5`）：双口蓄热/蓄冷水罐（独立 `heat_in` / `heat_out` 端口与解耦充放功率 `max_charge_kw` / `max_discharge_kw`，物理阻断逆温差/逆压级倒灌）；
+   - `ies.device.waste_heat_pump`（`r1`）：受限余热源热泵（`electricity_in` + `waste_heat_in` → `heat_out`）；
+   - `ies.device.pumped_pipe`（`r1`）：含循环泵电耗的限容输配管道（`heat_in` + `electricity_in` → `heat_out`）；
+   - `ies.device.steam_prv`（`r1`）：高低压蒸汽减温减压器（单向 `steam_high_in` → `steam_low_out`）；
+   - `ies.device.ice_storage_chiller`（`r1`）：双工况冰蓄冷主机（空调/制冰双工况共享压缩机容量、分工况 COP 与制冰/融冰互斥）；
+   - `ies.device.ev_charging_load` / `ies.device.buffered_process_load` / `ies.device.curtailable_critical_load`（`r1`）：到离场窗口有序充电负荷、带温度/库存缓冲带连续工艺负荷及带 `unserved` 缺供变量的分级可削减关键负荷；
+   - `ies.device.absorption_chiller` / `ies.device.wind_turbine`（`r4`）：热驱动吸收式制冷机与风电机组。
 
 ## 连接端口与网络边界
 
@@ -89,7 +93,7 @@
 2. **选中强调与连线聚焦**：点击画布中的某个设备卡片时，与该设备相连的全部入边与出边会同步高亮强调（连线加粗、载能同色柔光晕、沿源→汇方向的流动脉冲与加粗标签，且置于无关连线之上、设备卡片之下），其余无关连线与标签柔和淡化；直接点击单条连线时仅强调该连线；点击画布空白处恢复全部连线默认样式（若系统开启“减少动态效果”，自动停用流动动画并保留加粗与柔光强调）。
 3. 端口连线必须满足能源载体相同、输出连输入（或兼容双向端口）且两端物理单位量纲兼容，不支持设备自连、重复连线或连接辐照/负荷等预定义资源端口（`predefined` 与 `blind` 接口不参与连线与母线平衡）。除内置官方载体（`electricity`、`heat`、`cool`、`gas` 等）外，平台原生放行任意合法 `snake_case` 自定义能源载体（如 `steam_high`、`steam_low`、`waste_heat`、`hydrogen`、`electricity_dc` 等），并在画布中自动为其分配确定性的高对比度配色与可读名称。
 4. **中文名称与内部标识**：项目名、设备名与连线名均支持纯中文或中英混合命名（项目名原样保留在导出装配的 `assembly.name` 中）；系统导出计算装配时会自动为纯中文对象生成确定性、唯一的内部英文 ID（设备回退 `dxN`，项目回退 `assembly`，含非 ASCII 字符或无法 slug 化的连线按唯一化端点派生），不会因多条连线共用相同端口名而误报重复连线。
-5. **未连接端口规则**：同一设备的不同端口不会自动直连；画布中未连接的外部输入/输出端口在仿真中按零流量（关闭边界）处理，不提供免费外部供给。外部购电、燃料供给或余电外送须接入相应的显式源/汇设备。
+5. **未连接端口与双口储能预警规则**：同一设备的不同端口不会自动直连；画布中未连接的外部输入/输出端口在仿真中按零流量（关闭边界）处理，不提供免费外部供给。外部购电、燃料供给或余电外送须接入相应的显式源/汇设备。对于同时声明独立 `in` 与 `out` 端口的 `storage` 类储能设备（如 `battery@r5`、`thermal_storage@r5`），若仅连接了其中一侧，提交前预检会输出非阻断警告（`CONN-NODE-002`）提示补全另一侧母线连线。
 
 ## 编辑、删除与画布校验
 

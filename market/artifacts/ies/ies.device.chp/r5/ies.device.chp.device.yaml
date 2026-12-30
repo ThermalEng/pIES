@@ -1,0 +1,309 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.chp
+  names:
+    zh-CN: 燃气热电联产机组
+    en-US: Gas CHP Unit
+  category: conversion
+  tier: generic
+  tags:
+    - chp
+    - cogeneration
+    - gas
+    - conversion
+asset_origin: new
+properties:
+  rated_electric_kw:
+    value: null
+    unit: kW
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 额定纯凝发电功率
+        en-US: Rated full-condensing electric capacity
+      description:
+        zh-CN: 燃气热电联产机组纯凝工况下的额定有功发电上限 P_e,rated（单位：kW），通过可行域包络约束 electric_out[t] + c_v·heat_out[t] ≤ P_e,rated。
+        en-US: Rated active electric output ceiling under full-condensing operation P_e,rated (kW), bounding electric_out[t] + c_v·heat_out[t] ≤ P_e,rated.
+      impact:
+        zh-CN: 决定机组等效装机规模、爬坡上限与投资成本；在抽汽供热模式下，供热抽汽会按 power_loss_per_heat 折减最大可发电出力。
+        en-US: Sets unit sizing, ramp limits, and capex; under extraction heating, extracted heat reduces available electric output by power_loss_per_heat.
+  lhv_kwh_per_m3:
+    value: 9.97
+    unit: kWh/m3
+    role: constant
+    valid_range:
+      minimum: 5
+      maximum: 20
+    engineering_semantics:
+      label:
+        zh-CN: 燃气低位热值
+        en-US: Gas lower heating value
+      description:
+        zh-CN: 单位标准立方米燃料气的低位发热量 LHV（单位：kWh/m³，1 kWh = 3.6 MJ）。
+        en-US: Lower heating value per cubic meter of fuel gas LHV (kWh/m³, where 1 kWh = 3.6 MJ).
+      impact:
+        zh-CN: 默认 9.97 kWh/m³ 对应常规管道天然气；若采用沼气或煤层气须按实测低位热值调低。
+        en-US: Default 9.97 kWh/m³ matches pipeline natural gas; lower for biogas or coal-bed methane.
+  power_loss_per_heat:
+    value: 0.15
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 0.6
+    engineering_semantics:
+      label:
+        zh-CN: 抽汽电热折损系数
+        en-US: Extraction power-loss ratio per unit heat
+      description:
+        zh-CN: 抽凝式热电联产机组每抽取单位热功率所损失的发电功率系数 c_v（无量纲，区间 [0, 0.6]），满足等燃料折算电功率 electric_out[t] + c_v·heat_out[t]。
+        en-US: Dimensionless extraction power-loss ratio c_v ([0, 0.6]) representing electric output lost per unit extracted heat in electric_out[t] + c_v·heat_out[t].
+      impact:
+        zh-CN: 抽凝汽轮机/燃气-蒸汽联合循环常规取 0.12～0.25；取 0 可退化为纯余热回收型燃气内燃机或微型燃机（供热不降低发电出力）。
+        en-US: Extraction steam/combined-cycle turbines typically use 0.12–0.25; set to 0 for exhaust-recovery gas engines/turbines where heat recovery does not derate electricity.
+  min_heat_to_power:
+    value: 0.0
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 5.0
+    engineering_semantics:
+      label:
+        zh-CN: 最小热电比
+        en-US: Minimum heat-to-power ratio
+      description:
+        zh-CN: 机组允许运行的最小供热功率与发电功率之比下限 r_min（无量纲，区间 [0, 5.0]），约束 heat_out[t] ≥ r_min·electric_out[t]。
+        en-US: "Lower bound on heat-to-power ratio r_min (dimensionless, [0, 5.0]): heat_out[t] ≥ r_min·electric_out[t]."
+      impact:
+        zh-CN: 设为 0 允许纯凝发电（不供热）；若设为等于 max_heat_to_power 则退化为刚性背压定热电比运行模式。
+        en-US: Set to 0 to allow power-only operation; set equal to max_heat_to_power for rigid backpressure operation.
+  max_heat_to_power:
+    value: 1.2
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 5.0
+    engineering_semantics:
+      label:
+        zh-CN: 最大热电比（背压线）
+        en-US: Maximum heat-to-power ratio (backpressure line)
+      description:
+        zh-CN: 机组背压边界允许的最大供热功率与发电功率之比上限 r_max（无量纲，区间 [0, 5.0]），约束 heat_out[t] ≤ r_max·electric_out[t]。
+        en-US: "Backpressure upper bound on heat-to-power ratio r_max (dimensionless, [0, 5.0]): heat_out[t] ≤ r_max·electric_out[t]."
+      impact:
+        zh-CN: 燃气内燃机常见 0.9～1.3，抽凝联合循环机组常见 1.0～1.8；须不小于 min_heat_to_power。
+        en-US: Typically 0.9–1.3 for gas engines and 1.0–1.8 for combined-cycle extraction units; must be >= min_heat_to_power.
+  max_overall_efficiency:
+    value: 0.88
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.3
+      maximum: 0.98
+    engineering_semantics:
+      label:
+        zh-CN: 最高综合能源效率
+        en-US: Maximum combined overall efficiency
+      description:
+        zh-CN: 热力学第一定律综合热电效率上界 η_all,max（无量纲，区间 [0.3, 0.98]），约束 electric_out[t] + heat_out[t] ≤ gas_in[t]·LHV·η_all,max。
+        en-US: "First-Law ceiling on combined electric and thermal efficiency η_all,max (dimensionless, [0.3, 0.98]): electric_out[t] + heat_out[t] ≤ gas_in[t]·LHV·η_all,max."
+      impact:
+        zh-CN: 防止不合理的参数组合导致热电总产出超过燃料输入热值；常规燃气 CHP 综合能源利用率上限约 0.82～0.90。
+        en-US: Enforces thermodynamic consistency so total electric plus heat output never exceeds feasible fuel recovery (typically 0.82–0.90).
+  ramp_rate_per_hour:
+    value: 1.0
+    unit: 1/h
+    role: technical
+    valid_range:
+      minimum: 0.05
+      maximum: 10.0
+    engineering_semantics:
+      label:
+        zh-CN: 小时爬坡速率
+        en-US: Hourly electric ramp rate
+      description:
+        zh-CN: 机组每小时允许的发电出力最大上下调节比例 ρ_ramp（单位：1/h），按 |electric_out[t] − electric_out[t−1]| ≤ ρ_ramp·P_e,rated·step_duration 约束，与时间步长自适应。
+        en-US: Maximum hourly electric output ramp fraction of rated_electric_kw ρ_ramp (1/h), applied as |electric_out[t] − electric_out[t−1]| ≤ ρ_ramp·P_e,rated·step_duration across resolutions.
+      impact:
+        zh-CN: 内燃机启停与变负荷极快可取 1.0～4.0 1/h；大型燃气-蒸汽联合循环机组通常取 0.3～0.8 1/h。
+        en-US: Fast gas engines can use 1.0–4.0 1/h; larger combined-cycle plants typically use 0.3–0.8 1/h.
+  initial_output_ratio:
+    value: 0.0
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 初始发电出力比例
+        en-US: Initial electric output ratio
+      description:
+        zh-CN: 计算起点（t=0 之前）机组的初始发电出力占额定发电功率之比（无量纲，区间 [0, 1]），用于初始化首步爬坡约束状态 electric_state[-1]。
+        en-US: Initial electric output as a fraction of rated_electric_kw prior to t=0 (dimensionless, [0, 1]), setting initial state electric_state[-1] for ramping.
+      impact:
+        zh-CN: 停机冷态启动默认取 0.0；若衔接连续运行基荷工况可按运行前出力比例（如 0.5～0.8）填写。
+        en-US: Default 0.0 represents starting from offline; set to 0.5–0.8 if continuing from steady baseload dispatch.
+interfaces:
+  electric_efficiency:
+    type: predefined
+    carrier: environment
+    unit: '1'
+    valid_range:
+      minimum: 0.1
+      maximum: 0.7
+    engineering_semantics:
+      label:
+        zh-CN: 纯凝发电效率
+        en-US: Full-condensing electrical efficiency
+      description:
+        zh-CN: 机组基准发电效率 η_e[t]（无量纲，区间 [0.1, 0.7]），决定耗气关系 gas_in[t] = (electric_out[t] + c_v·heat_out[t]) / (LHV·η_e[t])。默认常值 0.4，支持按月或逐时序列。
+        en-US: "Reference electrical efficiency η_e[t] (dimensionless, [0.1, 0.7]) governing gas_in[t] = (electric_out[t] + c_v·heat_out[t]) / (LHV·η_e[t]). Defaults to constant 0.4."
+      impact:
+        zh-CN: 燃气内燃机发电效率约 0.38～0.44，小型燃气轮机约 0.28～0.35，燃气-蒸汽联合循环约 0.45～0.58。
+        en-US: Typical values are 0.38–0.44 for gas engines, 0.28–0.35 for small gas turbines, and 0.45–0.58 for combined-cycle units.
+  gas_in:
+    type: in
+    carrier: gas
+    unit: m3/h
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 燃气输入
+        en-US: Gas input
+      description:
+        zh-CN: 进入 CHP 机组的燃料气体积流量（单位：m³/h）。
+        en-US: Volumetric fuel gas flow rate entering the CHP unit (m³/h).
+      direction:
+        zh-CN: 正值（+）表示燃气流入机组消耗。
+        en-US: Positive (+) enters the CHP unit.
+  electric_out:
+    type: out
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum:
+        property_ref: rated_electric_kw
+    engineering_semantics:
+      label:
+        zh-CN: 电输出
+        en-US: Electric output
+      description:
+        zh-CN: 机组向交流电母线供给的有功电功率（单位：kW）。
+        en-US: Active electric power supplied to the electric bus (kW).
+      direction:
+        zh-CN: 正值（+）表示机组向电母线供电。
+        en-US: Positive (+) supplies active power to the electric bus.
+  heat_out:
+    type: out
+    carrier: heat
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 供热输出
+        en-US: Heat output
+      description:
+        zh-CN: 机组向热母线供给的有效热功率（单位：kW），在抽凝/背压多边形可行域内灵活调节。
+        en-US: Useful thermal power supplied to the heat bus (kW), dispatchable within the extraction/backpressure feasible region.
+      direction:
+        zh-CN: 正值（+）表示热功率由机组向热母线供给。
+        en-US: Positive (+) supplies thermal power to the heat bus.
+equations:
+  variables:
+    electric_state:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+      initial:
+        expression: initial_output_ratio * rated_electric_kw
+    capacity_margin:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+    heat_upper_margin:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+    heat_lower_margin:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+    overall_efficiency_margin:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+    ramp_up_margin:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+    ramp_down_margin:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+  relations:
+    - id: fuel_balance
+      expression: 'gas_in[t] = (electric_out[t] + power_loss_per_heat * heat_out[t]) / (lhv_kwh_per_m3 * electric_efficiency[t])'
+    - id: capacity_envelope
+      expression: 'capacity_margin[t] = rated_electric_kw - electric_out[t] - power_loss_per_heat * heat_out[t]'
+    - id: backpressure_upper
+      expression: 'heat_upper_margin[t] = max_heat_to_power * electric_out[t] - heat_out[t]'
+    - id: backpressure_lower
+      expression: 'heat_lower_margin[t] = heat_out[t] - min_heat_to_power * electric_out[t]'
+    - id: overall_efficiency_limit
+      expression: 'overall_efficiency_margin[t] = gas_in[t] * lhv_kwh_per_m3 * max_overall_efficiency - electric_out[t] - heat_out[t]'
+    - id: electric_state_track
+      expression: 'electric_state[t] = electric_out[t]'
+    - id: ramp_up_limit
+      expression: 'ramp_up_margin[t] = ramp_rate_per_hour * rated_electric_kw * step_duration - (electric_state[t] - electric_state[t-1])'
+    - id: ramp_down_limit
+      expression: 'ramp_down_margin[t] = ramp_rate_per_hour * rated_electric_kw * step_duration - (electric_state[t-1] - electric_state[t])'
+predefined_interfaces:
+  electric_efficiency:
+    mode: constant
+    value: 0.4
+regional_economics:
+  CN-Mainland:
+    price_basis: tax_inclusive
+    construction:
+      - id: equipment
+        tax_category: equip_10y
+        linear:
+          - property: rated_electric_kw
+            unit_cost:
+              value: '4800'
+              unit: CNY/kW
+    maintenance:
+      - id: routine_om
+        kind: annual_constant
+        tax_category: om_service
+        property: rated_electric_kw
+        unit_cost:
+          value: '120'
+          unit: CNY/kW/a
+      - id: overhaul
+        kind: annual_series
+        tax_category: overhaul_10y
+        property: rated_electric_kw
+        schedule:
+          '10':
+            value: '650'
+            unit: CNY/kW

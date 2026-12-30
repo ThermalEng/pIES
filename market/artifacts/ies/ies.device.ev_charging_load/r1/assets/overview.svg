@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" role="img" aria-label="Smart EV Charging Load device architecture diagram">
+  <rect x="0" y="0" width="720" height="320" rx="14" fill="#ffffff"/>
+  <rect x="16" y="16" width="688" height="288" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="200" y="72" width="320" height="176" rx="12" fill="#ffffff" stroke="#0284c7" stroke-width="2.5"/>
+  <rect x="200" y="72" width="320" height="38" rx="10" fill="#0284c7"/>
+  <text x="360" y="96" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">Smart EV Charging (有序充电负荷)</text>
+  <text x="360" y="128" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#475569">ies.device.ev_charging_load</text>
+  <rect x="218" y="142" width="284" height="90" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="230" y="161" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" font-weight="700" fill="#334155">KEY PROPERTIES &amp; ENVELOPE</text>
+  <text x="230" y="181" font-family="ui-monospace, monospace" font-size="10.5" fill="#0f172a">peak_power_kw, charging_efficiency</text>
+  <text x="230" y="199" font-family="ui-monospace, monospace" font-size="10.5" fill="#0f172a">initial_buffer_kwh</text>
+  <text x="230" y="218" font-family="ui-monospace, monospace" font-size="10" fill="#475569">0 &lt;= buffered_energy[t] &lt;= max_buffer_energy[t]</text>
+  <line x1="42" y1="128" x2="200" y2="128" stroke="#0284c7" stroke-width="3"/>
+  <circle cx="200" cy="128" r="5" fill="#0284c7"/>
+  <polygon points="190,128 178,123 178,133" fill="#0284c7"/>
+  <text x="48" y="118" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#0f172a">electricity_in</text>
+  <text x="48" y="144" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10" fill="#475569">in · electricity (kW)</text>
+  <line x1="255" y1="36" x2="255" y2="72" stroke="#0284c7" stroke-width="2" stroke-dasharray="4 3"/>
+  <circle cx="255" cy="72" r="4" fill="#0284c7"/>
+  <text x="255" y="30" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="#334155">max_charging_power (kW)</text>
+  <line x1="465" y1="36" x2="465" y2="72" stroke="#0284c7" stroke-width="2" stroke-dasharray="4 3"/>
+  <circle cx="465" cy="72" r="4" fill="#0284c7"/>
+  <text x="465" y="30" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="#334155">max_buffer_energy (kWh)</text>
+  <line x1="520" y1="128" x2="678" y2="128" stroke="#0284c7" stroke-width="2" stroke-dasharray="4 3"/>
+  <circle cx="520" cy="128" r="4" fill="#0284c7"/>
+  <text x="530" y="118" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#334155">departure_demand</text>
+  <text x="530" y="144" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10" fill="#475569">predefined · E_dep/dt (kW)</text>
+  <text x="360" y="286" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#64748b">pIES Device Model Schematic · r1 Pure Technical Contract</text>
+</svg>

@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.ice_storage_chiller
+kind: device_model
+revision: 1
+name:
+  zh_cn: 双工况冰蓄冷主机
+  en_us: Dual-Mode Ice-Storage Chiller
+description: Dual-mode electric chiller integrated with an ice storage tank sharing compressor capacity with distinct chiller/ice-making COPs and charge-melt mutual exclusivity.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

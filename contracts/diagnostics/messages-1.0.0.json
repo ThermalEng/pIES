@@ -262,6 +262,10 @@
       "zh-CN": "设备 {device_name} 未连接到任何节点",
       "en-US": "Device {device_name} is not connected to any node."
     },
+    "ies.diag.conn.storage_one_sided": {
+      "zh-CN": "储能设备 {device_name} 仅连接了单侧端口，缺少 {missing_side} 侧连接（若为有意的单向缓冲场景可忽略）",
+      "en-US": "Storage device {device_name} is connected on only one side and is missing a {missing_side} connection (safe to ignore if single-sided operation is intentional)."
+    },
     "ies.diag.conn.type_unregistered": {
       "zh-CN": "设备 {device_id} 的类型 {type_id} 未在注册表中注册",
       "en-US": "The type {type_id} of device {device_id} is not registered."
@@ -1581,6 +1585,11 @@
       "zh-CN": "将设备 {device_name} 连接到至少一个节点",
       "en-US": "Connect device {device_name} to at least one node",
       "agent": "Connect this device to another device via update_project_draft(model.upsert_connection) or remove it via model.remove_device."
+    },
+    "ies.fix.conn.storage_one_sided": {
+      "zh-CN": "请为储能设备 {device_name} 补全 {missing_side} 侧端口连接，使充放双侧形成完整能流回路；如确认仅需单向运行可忽略此警告。",
+      "en-US": "Connect the missing {missing_side} port on storage device {device_name} to complete its charge/discharge path, or ignore this warning if single-sided operation is intentional.",
+      "agent": "Inspect storage device {device_name} ports and connect its missing {missing_side} port via update_project_draft(model.upsert_connection) unless single-sided operation is intentional."
     },
     "ies.fix.conn.type_unregistered": {
       "zh-CN": "选择已注册的设备类型或安装对应扩展",

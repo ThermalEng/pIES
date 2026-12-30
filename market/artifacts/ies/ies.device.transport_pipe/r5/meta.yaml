@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.transport_pipe
+kind: device_model
+revision: 5
+name:
+  zh_cn: 传输管道
+  en_us: Transport Pipeline
+description: Capacity-bounded thermal transport pipeline transferring heat with proportional transmission loss and no auxiliary electric port.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

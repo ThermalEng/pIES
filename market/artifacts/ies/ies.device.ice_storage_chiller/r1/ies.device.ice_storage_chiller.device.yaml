@@ -1,0 +1,349 @@
+schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: ies.device.ice_storage_chiller
+  names:
+    zh-CN: 双工况冰蓄冷主机
+    en-US: Dual-Mode Ice-Storage Chiller
+  category: conversion
+  tier: generic
+  tags:
+    - ice-storage
+    - chiller
+    - cooling
+    - storage
+    - conversion
+asset_origin: new
+properties:
+  rated_cooling_kw:
+    value: null
+    unit: kW
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 主机额定空调制冷功率
+        en-US: Rated chiller cooling capacity
+      description:
+        zh-CN: 双工况制冷主机在常规空调直供冷水工况下的额定制冷功率 Q_ch,rated（单位：kW），通过共享压缩机包络约束 direct_cool[t] + ice_charge[t] / k_derate ≤ Q_ch,rated。
+        en-US: Nominal compressor cooling capacity in direct chilled-water mode Q_ch,rated (kW), bounding direct_cool[t] + ice_charge[t] / k_derate ≤ Q_ch,rated.
+      impact:
+        zh-CN: 决定双工况主机装机容量、夜间制冰功率上限与主机设备造价；可在规划求解中与蓄冰槽容量联合优化。
+        en-US: Sets chiller sizing, overnight ice-making power limit, and chiller capex; co-optimize with ice_capacity_kwh for peak-tariff shifting.
+  ice_capacity_kwh:
+    value: null
+    unit: kWh
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 蓄冰槽额定蓄冷容量
+        en-US: Rated ice tank cooling capacity
+      description:
+        zh-CN: 配套蓄冰槽的额定相变潜热蓄冷量上限 E_ice,rated（单位：kWh），约束罐内蓄冰能量与最大融冰功率。
+        en-US: Nominal latent cooling storage capacity of the integrated ice tank E_ice,rated (kWh), bounding stored ice energy and melt rate.
+      impact:
+        zh-CN: 用于谷电时段制冰蓄冷、峰电时段融冰削峰；1 RT·h 约合 3.517 kWh，可在规划阶段设为优化变量。
+        en-US: Shifts cooling from off-peak ice making to peak-tariff melting (1 RT·h ≈ 3.517 kWh); can be optimized as a planning variable.
+  ice_mode_derating:
+    value: 0.7
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.4
+      maximum: 1.0
+    engineering_semantics:
+      label:
+        zh-CN: 制冰工况制冷量折减系数
+        en-US: Ice-making mode capacity derating factor
+      description:
+        zh-CN: 主机切换至低温乙二醇制冰工况时，制冷出力相对空调工况额定容量的无量纲比例 k_derate（区间 [0.4, 1.0]），满载制冰功率上限为 k_derate·Q_ch,rated。
+        en-US: Ratio k_derate ([0.4, 1.0]) of compressor cooling capacity in low-temperature ice-making mode to nominal chilled-water capacity.
+      impact:
+        zh-CN: 制冰工况蒸发温度显著降低导致压缩机制冷量衰减；常规双工况离心/螺杆主机通常取 0.65～0.75。
+        en-US: Lower evaporator temperatures reduce compressor cooling output; dual-mode chillers typically have derating factors of 0.65–0.75.
+  max_melt_rate_per_hour:
+    value: 0.25
+    unit: 1/h
+    role: technical
+    valid_range:
+      minimum: 0.05
+      maximum: 2.0
+    engineering_semantics:
+      label:
+        zh-CN: 最大小时融冰速率
+        en-US: Maximum hourly ice melt rate
+      description:
+        zh-CN: 蓄冰槽盘管换热允许的最大融冰供冷功率占额定蓄冰容量的比例 ρ_melt（单位：1/h），约束 ice_melt[t] ≤ ρ_melt·E_ice,rated。
+        en-US: "Maximum ice-melting cooling power as a fraction of ice_capacity_kwh per hour ρ_melt (1/h): ice_melt[t] ≤ ρ_melt·E_ice,rated."
+      impact:
+        zh-CN: 默认 0.25 1/h 对应 4 小时满额融冰放冷；盘管外融冰系统常见 0.20～0.33 1/h（3～5 小时融冰周期）。
+        en-US: Default 0.25 1/h corresponds to a 4-hour full melt; typical external-melt coil tanks range from 0.20 to 0.33 1/h.
+  charge_efficiency:
+    value: 0.95
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.5
+      maximum: 1.0
+    engineering_semantics:
+      label:
+        zh-CN: 制冰蓄冷效率
+        en-US: Ice-charging efficiency
+      description:
+        zh-CN: 乙二醇侧制冰蓄冷环节有效存入冰槽的冷量与主机产出冷量之比 η_ch（无量纲，区间 [0.5, 1.0]）。
+        en-US: Dimensionless ratio η_ch ([0.5, 1.0]) of cooling effectively stored as ice to chiller ice-mode cooling output.
+      impact:
+        zh-CN: 反映载冷剂回路与盘管传热冷损，常规冰蓄冷系统取 0.92～0.97。
+        en-US: Captures brine loop and coil heat-transfer losses during charging; typically 0.92–0.97.
+  discharge_efficiency:
+    value: 0.95
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.5
+      maximum: 1.0
+    engineering_semantics:
+      label:
+        zh-CN: 融冰放冷效率
+        en-US: Ice-melting discharge efficiency
+      description:
+        zh-CN: 融冰放冷环节供给空调冷水系统的有效冷量与消耗冰槽蓄冷量之比 η_dis（无量纲，区间 [0.5, 1.0]）。
+        en-US: Dimensionless ratio η_dis ([0.5, 1.0]) of useful cooling delivered to the chilled-water bus to ice tank energy withdrawn.
+      impact:
+        zh-CN: 反映板换与二次侧循环冷损，常规取 0.92～0.97。
+        en-US: Captures plate heat exchanger and piping losses during melting; typically 0.92–0.97.
+  hourly_loss_rate:
+    value: 0.002
+    unit: 1/h
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 0.2
+    engineering_semantics:
+      label:
+        zh-CN: 小时冷损失率
+        en-US: Hourly standby cold-loss rate
+      description:
+        zh-CN: 蓄冰槽单位小时内因保温冷损衰减的蓄冰量比例 α_loss（单位：1/h），按 (1 − α_loss·step_duration)·stored_ice[t−1] 计算，与仿真步长无关。
+        en-US: Fractional standby cold loss per hour α_loss (1/h), applied as (1 − α_loss·step_duration)·stored_ice[t−1] for resolution independence.
+      impact:
+        zh-CN: 聚氨酯保温蓄冰槽日冷损通常低于 5%，对应小时冷损率 0.001～0.003 1/h。
+        en-US: Insulated ice tanks typically lose under 5% per day, corresponding to 0.001–0.003 1/h.
+  initial_soc:
+    value: 0.0
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 初始蓄冰比例
+        en-US: Initial ice state of charge
+      description:
+        zh-CN: 计算起点（t=0 之前）蓄冰槽内初始蓄冰量占额定容量的比例（无量纲，区间 [0, 1]）。
+        en-US: Initial stored ice energy as a fraction of ice_capacity_kwh before step t=0 (dimensionless, [0, 1]).
+      impact:
+        zh-CN: 须位于 [min_soc, max_soc] 内；全年仿真起点为冬季时默认取 0.0。
+        en-US: Must lie within [min_soc, max_soc]; 0.0 is standard for annual runs starting in winter.
+  min_soc:
+    value: 0.0
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0
+      maximum: 0.5
+    engineering_semantics:
+      label:
+        zh-CN: 最小蓄冰比例
+        en-US: Minimum ice state of charge
+      description:
+        zh-CN: 允许融冰至的最低蓄冰量比例下限（无量纲，区间 [0, 0.5]）。
+        en-US: Lower bound on stored ice energy fraction (dimensionless, [0, 0.5]).
+      impact:
+        zh-CN: 蓄冰槽通常允许完全融冰至 0.0，如需保留应急备用冷量可设为 0.05～0.15。
+        en-US: Ice tanks typically melt fully to 0.0; raise to 0.05–0.15 if reserving emergency cooling buffer.
+  max_soc:
+    value: 1.0
+    unit: '1'
+    role: technical
+    valid_range:
+      minimum: 0.5
+      maximum: 1
+    engineering_semantics:
+      label:
+        zh-CN: 最大蓄冰比例
+        en-US: Maximum ice state of charge
+      description:
+        zh-CN: 允许制冰蓄存的最高蓄冰量比例上限（无量纲，区间 [0.5, 1]）。
+        en-US: Upper bound on stored ice energy fraction (dimensionless, [0.5, 1]).
+      impact:
+        zh-CN: 常规取 1.0，表示按额定蓄冰容量充分利用。
+        en-US: Default 1.0 allows full utilization up to rated ice capacity.
+interfaces:
+  cop_chiller:
+    type: predefined
+    carrier: environment
+    unit: '1'
+    valid_range:
+      minimum: 2.0
+      maximum: 8.0
+    engineering_semantics:
+      label:
+        zh-CN: 空调工况性能系数
+        en-US: Direct chiller-mode COP
+      description:
+        zh-CN: 主机常规空调直供冷水工况下的制冷性能系数 COP_ch[t]（无量纲，区间 [2.0, 8.0]）。默认常值 5.0，支持按月或逐时序列。
+        en-US: Coefficient of performance in direct chilled-water mode COP_ch[t] (dimensionless, [2.0, 8.0]). Defaults to constant 5.0.
+      impact:
+        zh-CN: 水冷双工况离心/螺杆主机空调工况 COP 通常取 4.8～6.0。
+        en-US: Water-cooled dual-mode chillers typically achieve 4.8–6.0 in chilled-water mode.
+  cop_ice:
+    type: predefined
+    carrier: environment
+    unit: '1'
+    valid_range:
+      minimum: 1.5
+      maximum: 6.0
+    engineering_semantics:
+      label:
+        zh-CN: 制冰工况性能系数
+        en-US: Ice-making mode COP
+      description:
+        zh-CN: 主机低温制冰蓄冷工况下的制冷性能系数 COP_ice[t]（无量纲，区间 [1.5, 6.0]）。默认常值 3.3，支持按月或逐时序列。
+        en-US: Coefficient of performance in low-temperature ice-making mode COP_ice[t] (dimensionless, [1.5, 6.0]). Defaults to constant 3.3.
+      impact:
+        zh-CN: 因蒸发温度降低，制冰工况 COP 低于空调工况（常规取 3.0～3.8）；需结合峰谷电价差评估蓄冰经济性。
+        en-US: Lower evaporator temperature yields lower COP (typically 3.0–3.8); economic viability relies on peak-to-valley tariff spread.
+  electricity_in:
+    type: in
+    carrier: electricity
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 电输入
+        en-US: Electricity input
+      description:
+        zh-CN: 双工况制冷主机在直供冷与制冰工况下消耗的总有功电功率（单位：kW）。
+        en-US: Total active electric power consumed by the dual-mode chiller across direct cooling and ice making (kW).
+      direction:
+        zh-CN: 正值（+）表示电功率从电母线流入双工况主机。
+        en-US: Positive (+) flows from the electric bus into the dual-mode chiller.
+  cool_out:
+    type: out
+    carrier: cool
+    unit: kW
+    valid_range:
+      minimum: 0
+      maximum: null
+    engineering_semantics:
+      label:
+        zh-CN: 供冷输出
+        en-US: Cooling output
+      description:
+        zh-CN: 主机直供冷水与蓄冰槽融冰联合向冷母线输出的总制冷功率（单位：kW），满足 cool_out[t] = direct_cool[t] + ice_melt[t]。
+        en-US: "Combined cooling power supplied to the cooling bus from direct chiller output and ice melting (kW): cool_out[t] = direct_cool[t] + ice_melt[t]."
+      direction:
+        zh-CN: 正值（+）表示冷功率由双工况冰蓄冷系统向冷母线供给。
+        en-US: Positive (+) supplies cooling power to the cooling bus.
+equations:
+  variables:
+    direct_cool:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum:
+          property_ref: rated_cooling_kw
+    ice_charge:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum:
+          property_ref: rated_cooling_kw
+    ice_melt:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+    stored_ice:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+      initial:
+        expression: initial_soc * ice_capacity_kwh
+    compressor_margin:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+    melt_power_margin:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+    above_minimum:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+    below_maximum:
+      unit: kWh
+      valid_range:
+        minimum: 0
+        maximum: null
+  relations:
+    - id: compressor_envelope
+      expression: 'compressor_margin[t] = rated_cooling_kw - direct_cool[t] - ice_charge[t] / ice_mode_derating'
+    - id: electricity_consumption
+      expression: 'electricity_in[t] = direct_cool[t] / cop_chiller[t] + ice_charge[t] / cop_ice[t]'
+    - id: cooling_delivery
+      expression: 'cool_out[t] = direct_cool[t] + ice_melt[t]'
+    - id: ice_charge_melt_exclusivity
+      expression: 'ice_charge[t] * ice_melt[t] = 0'
+    - id: ice_energy_update
+      expression: 'stored_ice[t] = (1 - hourly_loss_rate * step_duration) * stored_ice[t-1] + (ice_charge[t] * charge_efficiency - ice_melt[t] / discharge_efficiency) * step_duration'
+    - id: melt_power_limit
+      expression: 'melt_power_margin[t] = max_melt_rate_per_hour * ice_capacity_kwh - ice_melt[t]'
+    - id: minimum_ice
+      expression: 'above_minimum[t] = stored_ice[t] - min_soc * ice_capacity_kwh'
+    - id: maximum_ice
+      expression: 'below_maximum[t] = max_soc * ice_capacity_kwh - stored_ice[t]'
+predefined_interfaces:
+  cop_chiller:
+    mode: constant
+    value: 5.0
+  cop_ice:
+    mode: constant
+    value: 3.3
+regional_economics:
+  CN-Mainland:
+    price_basis: tax_inclusive
+    construction:
+      - id: equipment
+        tax_category: equip_10y
+        linear:
+          - property: rated_cooling_kw
+            unit_cost:
+              value: '1100'
+              unit: CNY/kW
+          - property: ice_capacity_kwh
+            unit_cost:
+              value: '220'
+              unit: CNY/kWh
+    maintenance:
+      - id: routine_om
+        kind: annual_constant
+        tax_category: om_service
+        property: rated_cooling_kw
+        unit_cost:
+          value: '25'
+          unit: CNY/kW/a

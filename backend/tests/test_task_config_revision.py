@@ -999,7 +999,7 @@ def test_step_relation_save_reopen_and_atomic_invalid_revision(
     payload = previous.to_dict()
     payload["constraints"]["electric_limit"] = {
         "type": "step_relation",
-        "references": {"electric": {"instance": "bat1", "interface": "electricity"}},
+        "references": {"electric": {"instance": "bat1", "interface": "discharge_out"}},
         "expression": "electric[t] <= 10 kW",
         "enabled": False,
     }
@@ -1032,7 +1032,7 @@ def test_step_relation_enabled_submits_with_supported_generator(
     payload = current.to_dict()
     payload["constraints"]["electric_limit"] = {
         "type": "step_relation",
-        "references": {"electric": {"instance": "bat1", "interface": "electricity"}},
+        "references": {"electric": {"instance": "bat1", "interface": "discharge_out"}},
         "expression": "electric[t] <= 10 kW",
         "enabled": True,
     }
@@ -1073,7 +1073,7 @@ def test_step_duration_shadow_rejected_on_public_planning_save(
     payload["variables"]["step_duration"] = payload["variables"].pop("cap")
     payload["constraints"]["electric_limit"] = {
         "type": "step_relation",
-        "references": {"electric": {"instance": "bat1", "interface": "electricity"}},
+        "references": {"electric": {"instance": "bat1", "interface": "discharge_out"}},
         "expression": "electric[t] * step_duration <= electric[t] * 1 kW",
         "enabled": False,
     }

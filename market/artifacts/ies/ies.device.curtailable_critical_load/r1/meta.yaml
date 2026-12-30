@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.curtailable_critical_load
+kind: device_model
+revision: 1
+name:
+  zh_cn: 分级可削减关键负荷
+  en_us: Tiered Curtailable Critical Load
+description: Tiered critical load separating a non-curtailable firm floor from curtailable load tracked by an explicit unserved variable for reliability and N-1 analysis.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

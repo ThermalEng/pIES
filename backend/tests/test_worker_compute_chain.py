@@ -993,7 +993,7 @@ def test_step_relation_real_task_freezes_ports_and_survives_later_draft(
         "pin_battery_port": {
             "type": "step_relation",
             "references": {
-                "port": {"instance": "bat1", "interface": "electricity"},
+                "port": {"instance": "bat1", "interface": "discharge_out"},
             },
             "expression": "port[t] == 0 kW",
             "enabled": True,
@@ -1039,7 +1039,7 @@ def test_step_relation_real_task_freezes_ports_and_survives_later_draft(
     assert sealed["receipt"]["status"] == "succeeded"
     assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.4.2"
     # The restored series identifies the port referenced by the frozen constraint.
-    series = eng_sol["series"]["bat1.electricity"]
+    series = eng_sol["series"]["bat1.discharge_out"]
     assert series["unit"] == "kW"
     assert len(series["values"]) > 0
 

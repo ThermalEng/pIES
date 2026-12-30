@@ -357,7 +357,7 @@ class TestProjectExport:
                         "pipe1",
                         "ies.device.transport_pipe",
                         asset_origin="new",
-                        params={"loss_rate": 0.03},
+                        params={"rated_capacity_kw": 600, "loss_rate": 0.03},
                         economics={},
                     ),
                 ],

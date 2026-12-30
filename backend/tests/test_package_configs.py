@@ -1885,7 +1885,7 @@ def _step_package_fixture(client: TestClient, db: Session, owner, *, version=Fal
             "electric_limit": {
                 "type": "step_relation",
                 "references": {
-                    "electric": {"instance": instance, "interface": "electricity"},
+                    "electric": {"instance": instance, "interface": "discharge_out"},
                 },
                 "expression": "electric[t] <= 10 kW",
                 "enabled": False,
@@ -2326,7 +2326,7 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
                         "from_device": "grid",
                         "from_port": "electricity_import",
                         "to_device": "bat1",
-                        "to_port": "electricity",
+                        "to_port": "charge_in",
                     },
                 },
                 {
@@ -2336,7 +2336,7 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
                     "payload": {
                         "name": "c_bg",
                         "from_device": "bat1",
-                        "from_port": "electricity",
+                        "from_port": "discharge_out",
                         "to_device": "grid",
                         "to_port": "electricity_export",
                     },

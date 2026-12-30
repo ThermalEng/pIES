@@ -206,7 +206,7 @@ test('parameter and rename save responses preserve the next input; graph survive
     rated_power_kw: { value: 700 },
   })
   expect(model.connections).toHaveLength(1)
-  expect(model.connections[0]).toMatchObject({ from_device: 'Storage edited', from_port: 'electricity', to_device: '电负荷', to_port: 'electricity_in' })
+  expect(model.connections[0]).toMatchObject({ from_device: 'Storage edited', from_port: 'discharge_out', to_device: '电负荷', to_port: 'electricity_in' })
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await expect(renamed).toBeVisible()
   await page.reload()

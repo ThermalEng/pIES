@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.steam_prv
+kind: device_model
+revision: 1
+name:
+  zh_cn: 蒸汽减温减压器
+  en_us: Steam Pressure-Reducing Station (PRV)
+description: Unidirectional industrial steam pressure-reducing and desuperheating station converting high-pressure steam (steam_high) to low-pressure steam (steam_low).
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.2.0,<3.0.0'
+delisted: false

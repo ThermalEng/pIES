@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" role="img" aria-label="Waste Heat Source Heat Pump device architecture diagram">
+  <rect x="0" y="0" width="720" height="320" rx="14" fill="#ffffff"/>
+  <rect x="16" y="16" width="688" height="288" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="210" y="64" width="300" height="176" rx="12" fill="#ffffff" stroke="#e11d48" stroke-width="2.5"/>
+  <rect x="210" y="64" width="300" height="38" rx="10" fill="#e11d48"/>
+  <text x="360" y="88" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">Waste Heat Pump (余热源热泵)</text>
+  <text x="360" y="122" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#475569">ies.device.waste_heat_pump</text>
+  <rect x="230" y="138" width="260" height="84" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="242" y="158" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" font-weight="700" fill="#334155">KEY PROPERTIES &amp; LAWS</text>
+  <text x="242" y="178" font-family="ui-monospace, monospace" font-size="11" fill="#0f172a">rated_heat_kw (kW)</text>
+  <text x="242" y="198" font-family="ui-monospace, monospace" font-size="10" fill="#334155">Q_out = P_el · COP = P_el + Q_wh</text>
+  <line x1="48" y1="115" x2="210" y2="115" stroke="#0284c7" stroke-width="3"/>
+  <circle cx="210" cy="115" r="5" fill="#0284c7"/>
+  <polygon points="200,115 188,110 188,120" fill="#0284c7"/>
+  <text x="54" y="105" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#0f172a">electricity_in</text>
+  <text x="54" y="131" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10" fill="#475569">in · electricity (kW)</text>
+  <line x1="48" y1="190" x2="210" y2="190" stroke="#c2410c" stroke-width="3"/>
+  <circle cx="210" cy="190" r="5" fill="#c2410c"/>
+  <polygon points="200,190 188,185 188,195" fill="#c2410c"/>
+  <text x="54" y="180" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#0f172a">waste_heat_in</text>
+  <text x="54" y="206" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10" fill="#475569">in · waste_heat (kW)</text>
+  <line x1="510" y1="150" x2="672" y2="150" stroke="#ea580c" stroke-width="3"/>
+  <circle cx="510" cy="150" r="5" fill="#ea580c"/>
+  <polygon points="672,150 660,145 660,155" fill="#ea580c"/>
+  <text x="666" y="140" text-anchor="end" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#0f172a">heat_out</text>
+  <text x="666" y="166" text-anchor="end" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10" fill="#475569">out · heat (kW)</text>
+  <line x1="360" y1="28" x2="360" y2="64" stroke="#64748b" stroke-width="2" stroke-dasharray="4 3"/>
+  <circle cx="360" cy="64" r="4" fill="#64748b"/>
+  <text x="360" y="44" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="700" fill="#334155">cop (predefined, default 4.0)</text>
+  <text x="360" y="286" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#64748b">pIES Device Model Schematic · r1 First-Law Waste Heat Recovery</text>
+</svg>

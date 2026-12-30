@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.thermal_storage
+kind: device_model
+revision: 5
+name:
+  zh_cn: 蓄热储能罐
+  en_us: Thermal Energy Storage Tank
+description: Dual-port thermal energy storage tank with independent asymmetric charge/discharge sizing, resolution-independent hourly standby loss rate, and mutually exclusive charge/discharge dynamics.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

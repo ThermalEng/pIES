@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.buffered_process_load
+kind: device_model
+revision: 1
+name:
+  zh_cn: 缓冲连续工艺负荷
+  en_us: Buffered Continuous Process Load
+description: Continuous industrial process or thermal-inertia load with bounded energy buffer deadband, minimum turndown, and standby dissipation.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

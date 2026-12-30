@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.waste_heat_pump
+kind: device_model
+revision: 1
+name:
+  zh_cn: 余热源热泵
+  en_us: Waste Heat Source Heat Pump
+description: Industrial waste-heat source heat pump enforcing both COP conversion and First-Law bounded waste-heat conservation.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.2.0,<3.0.0'
+delisted: false

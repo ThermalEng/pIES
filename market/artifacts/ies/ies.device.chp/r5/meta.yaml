@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.device.chp
+kind: device_model
+revision: 5
+name:
+  zh_cn: 燃气热电联产机组
+  en_us: Gas CHP Unit
+description: Flexible extraction/backpressure gas CHP unit with linear polygon feasible operating region, First-Law overall efficiency ceiling, and electric output ramping constraints.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

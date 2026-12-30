@@ -72,6 +72,7 @@ from iesplan.storage import attach, find_refs_by_owner, get_object, put_object
 # 诊断码(本单元新增, 导入时登记; 04 目录未登记, 见 NEW_DIAG_CODES 扩展模式)
 # ---------------------------------------------------------------------------
 
+CONN_STORAGE_ONE_SIDED = "CONN-NODE-002"  # 双端口储能设备仅连接单侧（充入或放出）
 VALID_MODEL_NO_LOAD = "VALID-MODEL-002"  # 模型缺少负荷
 VALID_MODEL_NO_SUPPLY = "VALID-MODEL-003"  # 有负荷的载体缺少供给设备
 VALID_CONFIG_NOT_SAVED = "VALID-CONFIG-001"  # 计算配置未保存(无默认配置可用)
@@ -87,6 +88,7 @@ def _register_diag_codes() -> None:
     from iesplan.core import diagnostics as diag_mod
 
     codes = {
+        CONN_STORAGE_ONE_SIDED: "双端口储能设备仅连接了充入侧或放出侧之一",
         VALID_MODEL_NO_LOAD: "模型缺少负荷(至少 1 个)",
         VALID_MODEL_NO_SUPPLY: "有负荷的载体缺少供给设备",
         VALID_CONFIG_NOT_SAVED: "计算配置未保存(无默认配置可用)",
@@ -99,6 +101,7 @@ def _register_diag_codes() -> None:
     for code, desc in codes.items():
         diag_mod.NEW_DIAG_CODES.setdefault(code, desc)
     for code, key in {
+        CONN_STORAGE_ONE_SIDED: "ies.diag.conn.storage_one_sided",
         VALID_MODEL_NO_LOAD: "ies.diag.valid.model_no_load",
         VALID_MODEL_NO_SUPPLY: "ies.diag.valid.model_no_supply",
         VALID_CONFIG_NOT_SAVED: "ies.diag.valid.config_not_saved",
@@ -110,6 +113,7 @@ def _register_diag_codes() -> None:
     }.items():
         diag_mod.DIAG_MESSAGE_KEYS.setdefault(code, key)
     for code, hint in {
+        CONN_STORAGE_ONE_SIDED: "ies.fix.conn.storage_one_sided",
         VALID_MODEL_NO_LOAD: "ies.fix.valid.model_add_load",
         VALID_MODEL_NO_SUPPLY: "ies.fix.valid.model_add_supply",
         VALID_CONFIG_NOT_SAVED: "ies.fix.valid.config_save",
@@ -558,6 +562,12 @@ def _check_topology(
             for i in spec.interfaces.values()
         ):
             continue
+        if (
+            spec.device is not None
+            and spec.device.category == "storage"
+            and any(i.type == "out" for i in spec.interfaces.values())
+        ):
+            continue  # 双端口储能由 2b 专门检查单侧连接，不重复报负荷缺汇入
         if name not in touched:
             continue  # 完全无连接 → 已按孤立设备告警
         if not any(c.get("to_device") == name for c in conns):
@@ -569,6 +579,35 @@ def _check_topology(
                     fix_hint_key="ies.fix.conn.node_no_incoming",
                     params={"device_name": name},
                     location={"object_type": "device", "object_id": str(name), "field": "incoming"},
+                )
+            )
+
+    # 2b) 双端口储能设备单侧连接警告（非阻断；同时声明 in 与 out 端口的 storage 设备
+    #     若仅连接充入侧或仅连接放出侧，提醒补全另一侧连接）
+    for d in devices:
+        name = d.get("name")
+        spec = specs.get(name)
+        if spec is None or spec.device is None or spec.device.category != "storage":
+            continue
+        in_ports = {pid for pid, iface in spec.interfaces.items() if iface.type == "in"}
+        out_ports = {pid for pid, iface in spec.interfaces.items() if iface.type == "out"}
+        if not (in_ports and out_ports) or name not in touched:
+            continue
+        connected_ports = {
+            c.get("from_port") for c in conns if c.get("from_device") == name
+        } | {
+            c.get("to_port") for c in conns if c.get("to_device") == name
+        }
+        has_in = bool(connected_ports & in_ports)
+        has_out = bool(connected_ports & out_ports)
+        if has_in != has_out:
+            missing_side = "out" if has_in else "in"
+            diags.append(
+                make_diag(
+                    CONN_STORAGE_ONE_SIDED,
+                    severity=SEVERITY_WARNING,
+                    params={"device_name": name, "missing_side": missing_side},
+                    location={"object_type": "device", "object_id": str(name), "field": missing_side},
                 )
             )
 

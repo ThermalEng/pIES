@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" role="img" aria-label="Tiered Curtailable Critical Load device architecture diagram">
+  <rect x="0" y="0" width="720" height="320" rx="14" fill="#ffffff"/>
+  <rect x="16" y="16" width="688" height="288" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="200" y="64" width="320" height="184" rx="12" fill="#ffffff" stroke="#0284c7" stroke-width="2.5"/>
+  <rect x="200" y="64" width="320" height="38" rx="10" fill="#0284c7"/>
+  <text x="360" y="88" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">Curtailable Critical Load (分级关键负荷)</text>
+  <text x="360" y="120" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" fill="#475569">ies.device.curtailable_critical_load</text>
+  <rect x="218" y="134" width="284" height="98" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="230" y="153" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" font-weight="700" fill="#334155">TIERED SERVING &amp; UNSERVED</text>
+  <text x="230" y="173" font-family="ui-monospace, monospace" font-size="10.5" fill="#0f172a">peak_power_kw, min_served_ratio</text>
+  <text x="230" y="193" font-family="ui-monospace, monospace" font-size="10.5" fill="#0f172a">unserved[t] = demand[t] - electricity_in[t]</text>
+  <text x="230" y="213" font-family="ui-monospace, monospace" font-size="10.5" fill="#475569">electricity_in[t] &gt;= min_served_ratio * demand[t]</text>
+  <line x1="42" y1="112" x2="200" y2="112" stroke="#0284c7" stroke-width="3"/>
+  <circle cx="200" cy="112" r="5" fill="#0284c7"/>
+  <polygon points="190,112 178,107 178,117" fill="#0284c7"/>
+  <text x="48" y="102" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#0f172a">electricity_in</text>
+  <text x="48" y="128" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10" fill="#475569">in · electricity (kW)</text>
+  <line x1="360" y1="28" x2="360" y2="64" stroke="#0284c7" stroke-width="2" stroke-dasharray="4 3"/>
+  <circle cx="360" cy="64" r="4" fill="#0284c7"/>
+  <text x="360" y="44" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="700" fill="#334155">electricity_demand (kW)</text>
+  <text x="360" y="286" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#64748b">pIES Device Model Schematic · r1 Pure Technical Contract</text>
+</svg>

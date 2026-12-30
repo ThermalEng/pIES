@@ -98,11 +98,50 @@ def test_all_15_generic_r4_devices_null_sizing_and_transport_pipe_intact() -> No
             if pid in by_id:
                 assert by_id[pid]["value"] is None
 
-    # transport_pipe keeps its intrinsic loss_rate default untouched
-    pipe_raw = yaml_load(read_official_device_yaml("ies.device.transport_pipe"))
-    pipe_res = parse_device_model_v2(pipe_raw, file="transport_pipe.yaml")
-    assert pipe_res.ok and pipe_res.document is not None
-    assert pipe_res.document.properties["loss_rate"].value == pytest.approx(0.02)
+    # transport_pipe r4 keeps loss_rate default untouched; r5 adds nullable rated_capacity_kw
+    pipe_r4_path = (
+        MARKET_IES / "ies.device.transport_pipe" / "r4" / "ies.device.transport_pipe.device.yaml"
+    )
+    pipe_r4_res = parse_device_model_v2(
+        yaml_load(pipe_r4_path.read_text(encoding="utf-8")), file=str(pipe_r4_path)
+    )
+    assert pipe_r4_res.ok and pipe_r4_res.document is not None
+    assert pipe_r4_res.document.properties["loss_rate"].value == pytest.approx(0.02)
+    pipe_r5_raw = yaml_load(read_official_device_yaml("ies.device.transport_pipe"))
+    pipe_r5_res = parse_device_model_v2(pipe_r5_raw, file="transport_pipe_r5.yaml")
+    assert pipe_r5_res.ok and pipe_r5_res.document is not None
+    assert pipe_r5_res.document.properties["loss_rate"].value == pytest.approx(0.02)
+    assert pipe_r5_res.document.properties["rated_capacity_kw"].value is None
+    assert pipe_r5_res.document.properties["rated_capacity_kw"].role == "sizing"
+
+
+def test_all_11_phase1_device_models_null_sizing_and_parse() -> None:
+    expected_phase1_nulls: dict[tuple[str, str], set[str]] = {
+        ("ies.device.battery", "r5"): {"capacity_kwh", "rated_power_kw"},
+        ("ies.device.thermal_storage", "r5"): {"capacity_kwh", "max_charge_kw", "max_discharge_kw"},
+        ("ies.device.transport_pipe", "r5"): {"rated_capacity_kw"},
+        ("ies.device.pumped_pipe", "r1"): {"rated_capacity_kw"},
+        ("ies.device.waste_heat_pump", "r1"): {"rated_heat_kw"},
+        ("ies.device.steam_prv", "r1"): {"rated_steam_kw"},
+        ("ies.device.chp", "r5"): {"rated_electric_kw"},
+        ("ies.device.ice_storage_chiller", "r1"): {"rated_cooling_kw", "ice_capacity_kwh"},
+        ("ies.device.ev_charging_load", "r1"): {"peak_power_kw"},
+        ("ies.device.buffered_process_load", "r1"): {"rated_power_kw", "buffer_capacity_kwh"},
+        ("ies.device.curtailable_critical_load", "r1"): {"peak_power_kw"},
+    }
+    for (device_id, rev), expected_nulls in expected_phase1_nulls.items():
+        path = MARKET_IES / device_id / rev / f"{device_id}.device.yaml"
+        raw = yaml_load(path.read_text(encoding="utf-8"))
+        res = parse_device_model_v2(raw, file=str(path))
+        assert res.ok and res.document is not None, (device_id, rev, [d.to_dict() for d in res.diagnostics])
+        doc = res.document
+        actual_nulls = {pid for pid, pspec in doc.properties.items() if pspec.value is None}
+        assert actual_nulls == expected_nulls, (device_id, rev, actual_nulls, expected_nulls)
+        for pid in expected_nulls:
+            assert doc.properties[pid].role == "sizing"
+            assert doc.properties[pid].valid_range == (0, None)
+        mc = build_math_contribution(doc)
+        assert mc.ok and mc.contribution is not None, (device_id, rev, [d.to_dict() for d in mc.diagnostics])
 
 
 def test_device_parser_null_property_and_minimum_property_ref_fallback() -> None:

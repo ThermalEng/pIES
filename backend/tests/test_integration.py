@@ -528,7 +528,10 @@ def _prepare_project(
     # predefined 为数据入口永不连边, blind 不得连接。负荷需求经数据绑定,
     # 可连接输入口必须由供电边 feeding；光伏余电经电网出口消纳)
     revision = _add_connection(
-        client, user_id, pid, revision, "c1", "grid", "electricity_import", "battery", "electricity",
+        client, user_id, pid, revision, "c1", "grid", "electricity_import", "battery", "charge_in",
+    )
+    revision = _add_connection(
+        client, user_id, pid, revision, "c1_dis", "battery", "discharge_out", "eload", "electricity_in",
     )
     revision = _add_connection(
         client, user_id, pid, revision, "c2", "grid", "electricity_import", "hp", "electricity_in",
@@ -549,11 +552,11 @@ def _prepare_project(
         client, user_id, pid, revision, "c7", "chiller", "cool_out", "cload", "cool_in",
     )
 
-    # 草稿内容断言: 设备 9 台(含 3 负荷), 连接 7 条(含 3 条负荷供电边)
+    # 草稿内容断言: 设备 9 台(含 3 负荷), 连接 8 条(含电池双口与 3 条负荷供电边)
     view = client.get(f"/api/projects/{pid}", headers=_h(client, user_id)).json()
     model = view["draft"]["content"]["model"]
     assert len(model["devices"]) == 9
-    assert len(model["connections"]) == 7
+    assert len(model["connections"]) == 8
 
     # 模型校验: 模型/拓扑/参数类无 error/blocking(拓扑完整; 数据/财务门禁
     # 此时尚未就绪，不在断言范围)

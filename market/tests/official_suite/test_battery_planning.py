@@ -16,7 +16,6 @@ from iesplan.devices.parser import parse_device_model_v2
 from iesplan.modeling import build_math_contribution
 from iesplan.modeling.contract import contribution_from_dict, contribution_to_dict
 from legacy_solve_testkit import HIGHS_ADAPTER_PATH
-from milp.compiler_ir import CompilerAnalysis
 from milp.linear import LinearConstraint, LinearExpression, LinearModel
 from milp.mps import write_mps
 
@@ -28,8 +27,10 @@ def battery():
     assert document.equations.variables["stored_energy"].initial_expression == (
         "initial_soc * capacity_kwh"
     )
-    for flow in ("charge", "discharge"):
-        assert document.equations.variables[flow].maximum_property_ref == "rated_power_kw"
+    for flow in ("charge_in", "discharge_out"):
+        assert document.interfaces[flow].maximum_property_ref == "rated_power_kw"
+    assert document.properties["charge_power_ratio"].value == pytest.approx(1.0)
+    assert document.predefined_interfaces["capacity_retention"] == {"mode": "constant", "value": 1.0}
     result = build_math_contribution(document)
     assert result.ok, result.diagnostics
     contribution = contribution_from_dict(contribution_to_dict(result.contribution))
@@ -39,14 +40,18 @@ def battery():
 
 def _rows(battery, *, capacity=None, power=None, soc=0.5, minimum=0.1,
           maximum=0.9, charge_efficiency=0.95, discharge_efficiency=0.95,
+          charge_power_ratio=1.0, capacity_retention=1.0,
           finance=None, economics=None, evaluation=None, block_size=256):
     """由真实通用贡献生成两小时 SI 数学行；规划容量不设有限上界。"""
+    from iesplan.computation import MaterializedSeries
+
     props = {
         "initial_soc": (soc, "1"),
         "min_soc": (minimum, "1"),
         "max_soc": (maximum, "1"),
         "charge_efficiency": (charge_efficiency, "1"),
         "discharge_efficiency": (discharge_efficiency, "1"),
+        "charge_power_ratio": (charge_power_ratio, "1"),
     }
     if capacity is not None:
         props["capacity_kwh"] = (capacity, "kWh")
@@ -77,14 +82,32 @@ def _rows(battery, *, capacity=None, power=None, soc=0.5, minimum=0.1,
         "properties": {
             key: {"value": value, "unit": unit} for key, (value, unit) in props.items()
         },
+        "interfaces": {
+            "charge_in": {"type": "in", "carrier": "electricity", "unit": "kW"},
+            "discharge_out": {"type": "out", "carrier": "electricity", "unit": "kW"},
+            "capacity_retention": {"type": "predefined", "carrier": "environment", "unit": "1"},
+        },
+        "predefined_interfaces": {
+            "capacity_retention": {"mode": "constant", "value": capacity_retention},
+        },
     }
     if economics is not None:
         cell_dev["economics"] = economics
+    retention_series = (
+        MaterializedSeries(
+            device="cell",
+            interface="capacity_retention",
+            mode="constant",
+            resolution="1h",
+            point_count=2,
+            values=(float(capacity_retention), float(capacity_retention)),
+        ),
+    )
     builder = make_synthetic_builder(
         doc=doc,
         devices={"cell": cell_dev},
         models={"cell": battery},
-        series=(), finance=finance, evaluation=evaluation,
+        series=retention_series, finance=finance, evaluation=evaluation,
         point_count=2, step_s=3600,
     )
     builder.template_block_size = block_size
@@ -94,17 +117,14 @@ def _rows(battery, *, capacity=None, power=None, soc=0.5, minimum=0.1,
     builder._declare_global_symbols()
     bound = builder._bind_instance_symbols("cell")
     # Two-step synthetic physics still shares the one immutable compiler
-    # barrier. Finance tests must provide their *complete* frozen-like inputs
-    # before collection, never mutate them after the inventory is sealed.
+    # barrier. Keep the standalone r5 dual ports open (not closed-boundary zero)
+    # so synthetic tests can drive discharge_out directly without an external bus.
+    from dataclasses import replace as _dc_replace
+
     if finance is not None:
         assert economics is not None and evaluation is not None
-        builder._collect_semantic_relations([], {"cell": bound})
-    else:
-        builder.inventory.seal()
-        builder.analysis = CompilerAnalysis(
-            builder.inventory, builder.variables,
-            bounds=builder.symbol_slots, rows=builder.rows.data,
-        )
+    builder._network = _dc_replace(builder._network, closed_ports=())
+    builder._collect_semantic_relations([], {"cell": bound})
     builder._compile_templates({"cell": bound})
     builder._expand_instance("cell", bound)
     builder._build_relations("cell", bound)
@@ -125,13 +145,13 @@ def test_fixed_capacity_hand_energy_and_efficiency(battery):
     first = _row(b, "cell__energy_update__t0")
     # SI: 初始 20 kWh * 0.5 = 36 MJ；1 kW 一小时 = 3.6 MJ。
     assert first.expression.constant == pytest.approx(-36_000_000)
-    assert _terms(first)["cell__charge__t0"] == pytest.approx(-2880)
-    assert _terms(first)["cell__discharge__t0"] == pytest.approx(4500)
+    assert _terms(first)["cell__charge_in__t0"] == pytest.approx(-2880)
+    assert _terms(first)["cell__discharge_out__t0"] == pytest.approx(4500)
     second = _row(b, "cell__energy_update__t1")
     assert _terms(second)["cell__stored_energy__t0"] == -1
     assert second.expression.constant == 0
     assert b.unit_map["cell__stored_energy__t0"] == "kWh"
-    assert b.unit_map["cell__charge__t0"] == "kW"
+    assert b.unit_map["cell__charge_in__t0"] == "kW"
 
 
 def test_planned_capacity_rows_retain_the_original_limit_source(battery):
@@ -141,7 +161,7 @@ def test_planned_capacity_rows_retain_the_original_limit_source(battery):
     capacity = [g for g in sources["groups"]
                 if sources["sources"][g["source"]]["kind"] == "capacity"]
     assert capacity
-    assert any("cell__charge__plan_max__t0" in group["targets"] for group in capacity)
+    assert any("cell__charge_in__plan_max__t0" in group["targets"] for group in capacity)
     assert all(sources["sources"][g["source"]]["location"]["instance_id"] == "cell"
                for g in capacity)
 
@@ -157,11 +177,11 @@ def test_planned_capacity_power_and_soc_boundaries_are_affine(battery):
     assert _terms(lo)["battery_size"] == pytest.approx(0.1)
     assert _terms(hi)["battery_size"] == pytest.approx(-0.9)
     for step in (0, 1):
-        for flow in ("charge", "discharge"):
+        for flow in ("charge_in", "discharge_out"):
             bound = _row(b, f"cell__{flow}__plan_max__t{step}")
             assert _terms(bound)["battery_kw"] == -1
     cap = b.variables["battery_size"]
-    # 官方 battery r4 的 capacity_kwh (role=sizing) 有效域上界为 null，规划未给上界时保持无上界
+    # 官方 battery r5 的 capacity_kwh (role=sizing) 有效域上界为 null，规划未给上界时保持无上界
     assert cap.lower == 0 and cap.upper is None
     assert b.unit_map["battery_size"] == "kWh"
     assert b.unit_map["battery_kw"] == "kW"
@@ -173,7 +193,7 @@ def _solve(b, tmp_path, *, demand_w=0, force_zero=False):
     if demand_w:
         rows.append(LinearConstraint(
             name="serve_discharge", expression=LinearExpression(
-                terms=((("cell__discharge__t0", 0), 1),),
+                terms=((("cell__discharge_out__t0", 0), 1),),
             ), sense="ge", rhs=demand_w,
         ))
     if force_zero:
@@ -219,7 +239,7 @@ def test_true_optimized_capacity_no_default_upper_bound(battery, tmp_path):
     primal = _solve(b, tmp_path, demand_w=4000)
     assert primal["battery_size"] == pytest.approx(36_000_000, abs=1)
     assert primal["cell__stored_energy__t0"] == pytest.approx(3_600_000, abs=1)
-    assert primal["cell__discharge__t0"] == pytest.approx(4000, abs=1)
+    assert primal["cell__discharge_out__t0"] == pytest.approx(4000, abs=1)
     assert primal["cell__above_minimum__t0"] == pytest.approx(0, abs=1)
 
 
@@ -232,17 +252,17 @@ def test_zero_capacity_has_no_free_initial_energy(battery, tmp_path):
     assert primal["battery_size"] == pytest.approx(0, abs=1e-6)
     for step in (0, 1):
         assert primal[f"cell__stored_energy__t{step}"] == pytest.approx(0, abs=1e-6)
-        assert primal[f"cell__charge__t{step}"] == pytest.approx(0, abs=1e-6)
-        assert primal[f"cell__discharge__t{step}"] == pytest.approx(0, abs=1e-6)
+        assert primal[f"cell__charge_in__t{step}"] == pytest.approx(0, abs=1e-6)
+        assert primal[f"cell__discharge_out__t{step}"] == pytest.approx(0, abs=1e-6)
 
 
 def test_saved_model_fixed_power_limits_are_instance_values(battery, tmp_path):
     b = _rows(battery, capacity=10, power=4, discharge_efficiency=1)
     for step in (0, 1):
-        for flow in ("charge", "discharge"):
+        for flow in ("charge_in", "discharge_out"):
             assert b.variables[f"cell__{flow}__t{step}"].upper == pytest.approx(4000)
     primal = _solve(b, tmp_path, demand_w=4000)
-    assert primal["cell__discharge__t0"] == pytest.approx(4000)
+    assert primal["cell__discharge_out__t0"] == pytest.approx(4000)
 
 
 def test_cost_and_annual_maintenance_use_the_same_planned_size(battery):
