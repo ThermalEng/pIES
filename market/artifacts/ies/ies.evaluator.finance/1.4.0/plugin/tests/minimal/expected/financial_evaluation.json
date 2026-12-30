@@ -538,6 +538,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 0,
+      "peak_tie_count": 744,
+      "peak_timestamp": "2025-01-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
@@ -552,6 +555,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 744,
+      "peak_tie_count": 672,
+      "peak_timestamp": "2025-02-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
@@ -566,6 +572,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 1416,
+      "peak_tie_count": 744,
+      "peak_timestamp": "2025-03-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
@@ -580,6 +589,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 2160,
+      "peak_tie_count": 720,
+      "peak_timestamp": "2025-04-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
@@ -594,6 +606,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 2880,
+      "peak_tie_count": 744,
+      "peak_timestamp": "2025-05-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
@@ -608,6 +623,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 3624,
+      "peak_tie_count": 720,
+      "peak_timestamp": "2025-06-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
@@ -622,6 +640,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 4344,
+      "peak_tie_count": 744,
+      "peak_timestamp": "2025-07-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
@@ -636,6 +657,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 5088,
+      "peak_tie_count": 744,
+      "peak_timestamp": "2025-08-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
@@ -650,6 +674,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 5832,
+      "peak_tie_count": 720,
+      "peak_timestamp": "2025-09-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
@@ -664,6 +691,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 6552,
+      "peak_tie_count": 744,
+      "peak_timestamp": "2025-10-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
@@ -678,6 +708,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 7296,
+      "peak_tie_count": 720,
+      "peak_timestamp": "2025-11-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
@@ -692,6 +725,9 @@
       "instance_id": "grid",
       "interface_id": "export_e",
       "peak_power": "1.0",
+      "peak_step": 8016,
+      "peak_tie_count": 744,
+      "peak_timestamp": "2025-12-01T00:00:00Z",
       "peak_unit": "kW",
       "rate": {
         "unit": "CNY/kW",
