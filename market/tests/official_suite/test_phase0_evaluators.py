@@ -1089,6 +1089,151 @@ def test_reliability_storage_unrecognized_discharge_power_fails_fast(
         assert storage_tbl["rows"][0][3] == pytest.approx(0.0)
 
 
+def test_reliability_battery_r5_closed_discharge_port_handling(tmp_path: Path) -> None:
+    """r5 split ports: auto-detect requires open discharge_out; explicit closed fails fast when built."""
+    sol, req = _build_reliability_case(
+        step_hours=1.0,
+        load_kw=[100.0, 100.0],
+        stored_kwh=[500.0, 500.0],
+        capacity_kwh=1000.0,
+        rated_power_kw=500.0,
+    )
+    artifact = json.loads(req["artifact"]["canonical_text"])
+    artifact["devices"]["bat_1"]["interfaces"] = {
+        "charge_in": {"type": "in", "carrier": "electricity", "unit": "kW"},
+        "discharge_out": {"type": "out", "carrier": "electricity", "unit": "kW"},
+        "capacity_retention": {"type": "predefined", "carrier": "environment", "unit": "1"},
+    }
+    req["artifact"]["canonical_text"] = json.dumps(artifact)
+
+    auto_cases = [
+        ("both_open", [], 2.0, 0.0, 100.0, True),
+        ("charge_only", ["bat_1.discharge_out"], 0.0, 200.0, 0.0, False),
+        ("both_closed", ["bat_1.charge_in", "bat_1.discharge_out"], 0.0, 200.0, 0.0, False),
+        ("discharge_only", ["bat_1.charge_in"], 2.0, 0.0, 100.0, True),
+    ]
+    for case_name, closed_ports, exp_hours, exp_eue, exp_share, exp_included in auto_cases:
+        req_case = copy.deepcopy(req)
+        req_case["port_network"] = {"buses": [], "closed_ports": closed_ports}
+        rep = _run_assembled(
+            tmp_path / case_name,
+            "ies.evaluator.reliability",
+            "1.0.0",
+            solution=sol,
+            request=req_case,
+            parameters={"outage_duration_hours": 2.0},
+        )
+        m = {item["id"]: item["value"] for item in rep["metrics"]}
+        assert m["worst_continuous_backup_hours"] == pytest.approx(exp_hours)
+        assert m["worst_window_eue_kwh"] == pytest.approx(exp_eue)
+        assert m["compliant_window_share_pct"] == pytest.approx(exp_share)
+        storage_tbl = next(t for t in rep["tables"] if t["id"] == "backup_storage_config")
+        if exp_included:
+            assert storage_tbl["rows"][0][0] == "bat_1"
+        else:
+            assert storage_tbl["rows"][0][0] != "bat_1"
+
+    # Explicit backup_storage_devices with closed discharge_out: fails fast when built, safe when built=False
+    req_closed = copy.deepcopy(req)
+    req_closed["port_network"] = {"buses": [], "closed_ports": ["bat_1.discharge_out"]}
+    explicit_params = {
+        "outage_duration_hours": 2.0,
+        "backup_storage_devices": [{"instance_id": "bat_1"}],
+    }
+    with pytest.raises(
+        StageIOError,
+        match=r"ValueError:.*bat_1.*discharge.*closed_ports",
+    ):
+        _run_assembled(
+            tmp_path / "explicit_built_closed",
+            "ies.evaluator.reliability",
+            "1.0.0",
+            solution=sol,
+            request=req_closed,
+            parameters=explicit_params,
+        )
+
+    sol_unbuilt = copy.deepcopy(sol)
+    sol_unbuilt["construction_units"][0]["built"] = False
+    rep_unbuilt = _run_assembled(
+        tmp_path / "explicit_unbuilt_closed",
+        "ies.evaluator.reliability",
+        "1.0.0",
+        solution=sol_unbuilt,
+        request=req_closed,
+        parameters=explicit_params,
+    )
+    mu = {item["id"]: item["value"] for item in rep_unbuilt["metrics"]}
+    assert mu["worst_continuous_backup_hours"] == pytest.approx(0.0)
+    assert mu["worst_window_eue_kwh"] == pytest.approx(200.0)
+    assert mu["compliant_window_share_pct"] == pytest.approx(0.0)
+
+
+def test_reliability_battery_r4_closed_bidirectional_port_handling(tmp_path: Path) -> None:
+    """r4 bidirectional electricity port: open provides backup, closed is excluded or fails fast if explicit."""
+    sol, req = _build_reliability_case(
+        step_hours=1.0,
+        load_kw=[100.0, 100.0],
+        stored_kwh=[500.0, 500.0],
+        capacity_kwh=1000.0,
+        rated_power_kw=500.0,
+    )
+    artifact = json.loads(req["artifact"]["canonical_text"])
+    artifact["devices"]["bat_1"]["interfaces"] = {
+        "electricity": {"type": "bidirectional", "carrier": "electricity", "unit": "kW"},
+    }
+    req["artifact"]["canonical_text"] = json.dumps(artifact)
+
+    # Open bidirectional port -> 2h backup / 0 EUE / 100%
+    req_open = copy.deepcopy(req)
+    req_open["port_network"] = {"buses": [], "closed_ports": []}
+    rep_open = _run_assembled(
+        tmp_path / "r4_open",
+        "ies.evaluator.reliability",
+        "1.0.0",
+        solution=sol,
+        request=req_open,
+        parameters={"outage_duration_hours": 2.0},
+    )
+    m_open = {item["id"]: item["value"] for item in rep_open["metrics"]}
+    assert m_open["worst_continuous_backup_hours"] == pytest.approx(2.0)
+    assert m_open["worst_window_eue_kwh"] == pytest.approx(0.0)
+    assert m_open["compliant_window_share_pct"] == pytest.approx(100.0)
+
+    # Closed bidirectional port -> auto-detect excludes it (0h / 200 kWh EUE / 0%)
+    req_closed = copy.deepcopy(req)
+    req_closed["port_network"] = {"buses": [], "closed_ports": ["bat_1.electricity"]}
+    rep_closed = _run_assembled(
+        tmp_path / "r4_closed_auto",
+        "ies.evaluator.reliability",
+        "1.0.0",
+        solution=sol,
+        request=req_closed,
+        parameters={"outage_duration_hours": 2.0},
+    )
+    m_closed = {item["id"]: item["value"] for item in rep_closed["metrics"]}
+    assert m_closed["worst_continuous_backup_hours"] == pytest.approx(0.0)
+    assert m_closed["worst_window_eue_kwh"] == pytest.approx(200.0)
+    assert m_closed["compliant_window_share_pct"] == pytest.approx(0.0)
+
+    # Closed bidirectional port + explicit backup_storage_devices -> raises ValueError when built
+    with pytest.raises(
+        StageIOError,
+        match=r"ValueError:.*bat_1.*discharge.*closed_ports",
+    ):
+        _run_assembled(
+            tmp_path / "r4_closed_explicit",
+            "ies.evaluator.reliability",
+            "1.0.0",
+            solution=sol,
+            request=req_closed,
+            parameters={
+                "outage_duration_hours": 2.0,
+                "backup_storage_devices": [{"instance_id": "bat_1"}],
+            },
+        )
+
+
 # ---------------------------------------------------------------------------
 # 3. ies.evaluator.financial_sensitivity@1.0.0
 # ---------------------------------------------------------------------------

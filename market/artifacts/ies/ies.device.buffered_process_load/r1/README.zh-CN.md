@@ -21,6 +21,8 @@
 - **初始缓冲状态**：
   $$\text{buffer\_energy}[-1] = \text{initial\_buffer\_ratio} \cdot E_{\text{buf}}$$
 
+> **期末库存边界说明**：本原型约束初始缓冲库存与逐时死区上下限，但默认**不强制期末库存恢复至期初水平**（$\text{buffer\_energy}[T-1] \ge \text{buffer\_energy}[-1]$）。在多年连续仿真中该边界效应可忽略；但在典型日、短周期或不同柔性方案经济性横向比较时，净消耗期初库存（如从 `initial_buffer_ratio` 放空至 `min_buffer_ratio`）可能被计为一次性移峰收益。短周期对比如需消除该影响，建议设 `initial_buffer_ratio = min_buffer_ratio` 或通过规划期末约束强制首尾衔接。
+
 ## 多能源载体复用说明
 
 本原型默认使用 `electricity` 载体（`electricity_in` / `process_demand`）。拖入项目画布克隆为独立设备节点后，用户可在项目节点中将 `electricity_in` 与 `process_demand` 的能源载体同步切换为 `heat`、`cool`、`steam_low` 或 `hydrogen`，无需修改任何方程即可直接建模热惯性建筑、冷库/蓄冷工艺、低压蒸汽缓冲产线或氢化工中间缓冲工艺。

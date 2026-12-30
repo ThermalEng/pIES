@@ -21,6 +21,8 @@ At every time step $t$ (with step duration $\Delta t = \text{step\_duration}$ in
 - **Initial buffer state**:
   $$\text{buffer\_energy}[-1] = \text{initial\_buffer\_ratio} \cdot E_{\text{buf}}$$
 
+> **Terminal inventory boundary note**: This prototype constrains initial buffer state and deadband bounds at every step but does **not** enforce terminal inventory restoration ($\text{buffer\_energy}[T-1] \ge \text{buffer\_energy}[-1]$). Over continuous multi-year horizons the boundary effect is negligible, whereas on typical-day or short-horizon studies comparing alternative flexibility designs, net drawdown from `initial_buffer_ratio` down to `min_buffer_ratio` can contribute one-off boundary savings. To eliminate boundary drawdown on short studies, set `initial_buffer_ratio = min_buffer_ratio` or add an explicit terminal-state constraint.
+
 ## Multi-Carrier Usage in Project Nodes
 
 This prototype defaults to the `electricity` carrier (`electricity_in` / `process_demand`). Because project nodes clone the prototype definition on drop, you may switch the carrier of both `electricity_in` and `process_demand` inside a project node to `heat`, `cool`, `steam_low`, or `hydrogen` to model thermal-inertia buildings, chilled-water/cold-storage rooms, steam-buffered industrial units, or hydrogen-buffered chemical processes without changing any equation.

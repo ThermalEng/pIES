@@ -210,6 +210,11 @@ def _convert_value(
     raise ValueError(f"Unknown conversion target: {target!r}")
 
 
+def _is_electric_carrier(carrier: Any) -> bool:
+    c = str(carrier or "").lower()
+    return c == "electricity" or c.startswith("electricity_") or c.startswith("electric")
+
+
 def _has_electric_port(device_def: Mapping[str, Any]) -> bool:
     interfaces = device_def.get("interfaces")
     if not isinstance(interfaces, Mapping):
@@ -220,9 +225,31 @@ def _has_electric_port(device_def: Mapping[str, Any]) -> bool:
         itype = str(iface.get("type") or "")
         if itype not in ("in", "out", "bidirectional"):
             continue
-        carrier = str(iface.get("carrier") or "").lower()
-        if carrier == "electricity" or carrier.startswith("electricity_") or carrier.startswith("electric"):
+        if _is_electric_carrier(iface.get("carrier")):
             return True
+    return False
+
+
+def _has_open_electric_discharge_port(
+    inst: str,
+    device_def: Mapping[str, Any],
+    closed_ports: set[str],
+) -> bool:
+    """Return True if the device declares at least one non-closed electric out/bidirectional port."""
+    interfaces = device_def.get("interfaces")
+    if not isinstance(interfaces, Mapping):
+        return False
+    for iface_id, iface in interfaces.items():
+        if not isinstance(iface, Mapping):
+            continue
+        itype = str(iface.get("type") or "")
+        if itype not in ("out", "bidirectional"):
+            continue
+        if not _is_electric_carrier(iface.get("carrier")):
+            continue
+        if f"{inst}.{iface_id}" in closed_ports:
+            continue
+        return True
     return False
 
 
@@ -231,6 +258,23 @@ def _autodetect_electric_devices(devices_doc: Mapping[str, Any], category: str) 
     for inst in sorted(devices_doc):
         dev = devices_doc[inst]
         if isinstance(dev, Mapping) and dev.get("category") == category and _has_electric_port(dev):
+            found.append(str(inst))
+    return found
+
+
+def _autodetect_backup_storage_devices(
+    devices_doc: Mapping[str, Any],
+    closed_ports: set[str],
+) -> list[str]:
+    """Auto-detect electric storage devices with an open electric discharge (out/bidirectional) port."""
+    found: list[str] = []
+    for inst in sorted(devices_doc):
+        dev = devices_doc[inst]
+        if (
+            isinstance(dev, Mapping)
+            and dev.get("category") == "storage"
+            and _has_open_electric_discharge_port(str(inst), dev, closed_ports)
+        ):
             found.append(str(inst))
     return found
 
@@ -953,6 +997,12 @@ def evaluate(work_in: Path, work_out: Path) -> None:
     planning_doc = (
         artifact_doc.get("planning") if isinstance(artifact_doc.get("planning"), Mapping) else {}
     )
+    port_network = (
+        request.get("port_network") if isinstance(request.get("port_network"), Mapping) else {}
+    )
+    closed_ports: set[str] = {
+        str(p) for p in (port_network.get("closed_ports") or ()) if isinstance(p, str)
+    }
 
     outage_duration_hours = _float_param(
         parameters.get("outage_duration_hours"),
@@ -988,7 +1038,7 @@ def evaluate(work_in: Path, work_out: Path) -> None:
     if explicit_storages:
         backup_storage_instances = explicit_storages
     elif devices_doc:
-        backup_storage_instances = _autodetect_electric_devices(devices_doc, "storage")
+        backup_storage_instances = _autodetect_backup_storage_devices(devices_doc, closed_ports)
         storages_autodetected = True
     else:
         backup_storage_instances = []
@@ -1077,6 +1127,20 @@ def evaluate(work_in: Path, work_out: Path) -> None:
     crit_load_kw = [served_load_kw[i] + unserved_load_kw[i] for i in range(step_count)]
     routine_unserved_kwh = round(sum(unserved_load_kw) * step_hours, 6)
     total_critical_demand_kwh = round(sum(crit_load_kw) * step_hours, 6)
+
+    if feasible and explicit_storages and devices_doc:
+        for inst in explicit_storages:
+            if not built_by_instance.get(inst, True):
+                continue
+            dev_def = devices_doc.get(inst)
+            if isinstance(dev_def, Mapping) and not _has_open_electric_discharge_port(
+                inst, dev_def, closed_ports
+            ):
+                raise ValueError(
+                    f"Explicit backup storage device {inst!r} has no open electric discharge "
+                    "('out'/'bidirectional') port (all discharge ports are missing or listed in "
+                    "port_network.closed_ports)"
+                )
 
     storage_units = _resolve_storage_units(
         storage_instances=backup_storage_instances,

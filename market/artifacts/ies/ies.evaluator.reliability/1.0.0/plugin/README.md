@@ -24,7 +24,7 @@ Post-solve outage backup and supply reliability evaluator (`ies.evaluation-repor
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `critical_load_devices` | `array` | `[]` | Critical electric load instances (`project_reference(device)` `load`); auto-detects electric loads when empty and assembly context is present |
-| `backup_storage_devices` | `array` | `[]` | Backup electric storage instances (`project_reference(device)` `storage`); auto-detects electric storage when empty and assembly context is present |
+| `backup_storage_devices` | `array` | `[]` | Backup electric storage instances (`project_reference(device)` `storage`); auto-detects electric storage with at least one open (not in `port_network.closed_ports`) electric `out` or `bidirectional` discharge port when empty and assembly context is present (explicitly naming a built storage unit with no open electric discharge port fails fast) |
 | `island_generation_devices` | `array` | `[]` | Optional island-capable generation/conversion instances offsetting net storage load |
 | `outage_duration_hours` | `number` | `2.0` | Target continuous outage backup window length in hours (`(0, 168]`) |
 | `emergency_min_soc` | `number \| null` | `null` | Optional emergency discharge floor (`0..1`) overriding device `min_soc` during outage windows |

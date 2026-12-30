@@ -24,7 +24,7 @@
 | 参数名 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `critical_load_devices` | `array` | `[]` | 关键电负荷实例列表（`project_reference(device)` `load`）；留空且装配上下文存在时自动识别电力负荷 |
-| `backup_storage_devices` | `array` | `[]` | 保供储能实例列表（`project_reference(device)` `storage`）；留空且装配上下文存在时自动识别储电设备 |
+| `backup_storage_devices` | `array` | `[]` | 保供储能实例列表（`project_reference(device)` `storage`）；留空且装配上下文存在时仅自动识别具备未关闭（不在 `port_network.closed_ports` 中）电力 `out` 或 `bidirectional` 放电端口的储电设备（若显式指定已建但无开放电力放电口的储能，将明确报错快速失败） |
 | `island_generation_devices` | `array` | `[]` | 可选孤岛可用电源/转换设备实例列表（抵减储能净放电需求） |
 | `outage_duration_hours` | `number` | `2.0` | 目标停电保供窗口时长（小时，范围 `(0, 168]`） |
 | `emergency_min_soc` | `number \| null` | `null` | 可选停电应急放电下限 SOC（`0..1`）；为空时回退至各储能设备自身 `min_soc` |
