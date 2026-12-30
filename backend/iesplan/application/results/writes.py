@@ -20,6 +20,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from iesplan import audit as audit_domain
+from iesplan import configuration as configuration_domain
 from iesplan import project as project_domain
 from iesplan import results as results_domain
 from iesplan import tasks as tasks_domain
@@ -37,7 +38,7 @@ from iesplan.results.contracts import (
     ResultInvalidRequestError,
     ResultSelectionRecord,
 )
-from iesplan.storage import get_object_content
+from iesplan.storage import get_object, get_object_content
 from iesplan.tasks.contracts import CalcSnapshotRecord, TaskRecord
 
 # 领域规则复导出(application 公开面保持稳定, 权威归 results 域)
@@ -737,6 +738,79 @@ def _frozen_planning_objective(assembly: Mapping[str, Any] | None) -> dict[str, 
     return {"sense": objective["sense"], "expression": objective["expression"]}
 
 
+def _source_planning_variables(
+    db: Session,
+    project_id: int,
+    snapshot_row: CalcSnapshotRecord | None,
+) -> dict[str, dict[str, Any]] | None:
+    """只读投影任务快照所绑定项目版本冻结的 planning_config.variables（不读当前草稿）。"""
+    if snapshot_row is None:
+        return None
+    source_version = project_domain.get_version(db, project_id, snapshot_row.project_version_id)
+    if source_version is None or source_version.content_object_id is None:
+        return None
+    src_content = json.loads(get_object(db, source_version.content_object_id).decode("utf-8"))
+    plan_ref = src_content.get("planning_config") if isinstance(src_content, Mapping) else None
+    if not isinstance(plan_ref, Mapping) or plan_ref.get("revision") is None:
+        return None
+    plan_row = configuration_domain.get_planning_revision(
+        db, project_id, int(plan_ref["revision"])
+    )
+    if plan_row is None or not isinstance(plan_row.content, Mapping):
+        return None
+    variables = plan_row.content.get("variables")
+    if not isinstance(variables, Mapping):
+        return None
+    out: dict[str, dict[str, Any]] = {}
+    for var_name, cfg in variables.items():
+        if not isinstance(cfg, Mapping):
+            continue
+        out[str(var_name)] = {
+            "lower_bound": str(cfg["lower_bound"]) if cfg.get("lower_bound") is not None else None,
+            "upper_bound": str(cfg["upper_bound"]) if cfg.get("upper_bound") is not None else None,
+            "unit": str(cfg["unit"]) if cfg.get("unit") is not None else None,
+            "device_ref": str(cfg["device_ref"]) if cfg.get("device_ref") is not None else None,
+            "parameter": str(cfg["parameter"]) if cfg.get("parameter") is not None else None,
+        }
+    return out
+
+
+def _solution_construction_units(
+    solution_obj: Mapping[str, Any] | None,
+) -> list[dict[str, Any]] | None:
+    """只读投影封存解 solution.construction_units（不依赖主财务评价器结果）。"""
+    if not isinstance(solution_obj, Mapping):
+        return None
+    raw_units = solution_obj.get("construction_units")
+    if not isinstance(raw_units, list):
+        return None
+    out: list[dict[str, Any]] = []
+    for unit in raw_units:
+        if not isinstance(unit, Mapping) or not isinstance(unit.get("unit_id"), str):
+            continue
+        scales_out: list[dict[str, Any]] = []
+        for sc in unit.get("scales") or ():
+            if not isinstance(sc, Mapping) or not sc.get("planning_variable_id"):
+                continue
+            scales_out.append(
+                {
+                    "planning_variable_id": str(sc["planning_variable_id"]),
+                    "value": sc["value"],
+                    "unit": str(sc["unit"]) if sc.get("unit") is not None else "",
+                }
+            )
+        out.append(
+            {
+                "unit_id": str(unit["unit_id"]),
+                "instance_id": str(unit["instance_id"]) if unit.get("instance_id") is not None else None,
+                "mode": str(unit["mode"]) if unit.get("mode") is not None else None,
+                "built": bool(unit.get("built")),
+                "scales": scales_out,
+            }
+        )
+    return out
+
+
 def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) -> dict[str, Any]:
     """结果视图: 封存求解状态/并联评价器输出/指标摘要/逐时结果引用/当前选中。
 
@@ -760,6 +834,13 @@ def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) ->
     if package is not None:
         content = evidence_content(db, package)
     compute = results_domain.evidence_inner(content).get("compute_result")
+    compute_outputs = compute.get("outputs") if isinstance(compute, dict) else None
+    solution_obj = compute_outputs.get("solution") if isinstance(compute_outputs, dict) else None
+    solution_extensions = (
+        solution_obj.get("extensions")
+        if isinstance(solution_obj, dict) and isinstance(solution_obj.get("extensions"), dict)
+        else None
+    )
     return {
         "task": {
             "id": task.id,
@@ -783,6 +864,9 @@ def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) ->
         ),
         "metrics_summary": content.get("metrics") if content else None,
         "solver_summary": compute["outputs"].get("solver_summary") if compute is not None else None,
+        "solution_extensions": solution_extensions,
+        "source_planning_variables": _source_planning_variables(db, project_id, snapshot_row),
+        "solution_construction_units": _solution_construction_units(solution_obj),
         "planning_objective": _frozen_planning_objective(snapshot_assembly),
         # 已封存财务评价(同一证据内容原样投影, 不重算、不读最新配置)。
         "financial_evaluation": content.get("financial_evaluation") if content else None,

@@ -200,6 +200,17 @@ parameters_schema:
         description:
           zh-CN: 当基准税后 NPV 绝对值不大于该阈值时，相对变化率（%）置空为 null。
           en-US: When |baseline NPV| is at or below this threshold, relative percentage change is reported as null.
+    target_irr_pct:
+      type: number
+      default: 0.0
+      minimum: 0.0
+      engineering_semantics:
+        label:
+          zh-CN: 目标税后内部收益率（%）
+          en-US: Target After-Tax IRR (%)
+        description:
+          zh-CN: 二维 IRR 热力图达标门槛与反求默认目标内部收益率（默认 0.0%）；若 breakeven.target_irr_pct 显式设置则以 breakeven 内配置为准。
+          en-US: Default pass/fail threshold for the 2D IRR heatmap and breakeven solver (default 0.0%); overridden when breakeven.target_irr_pct is explicitly set.
     carrier_deltas_pct:
       type: array
       maxItems: 16
@@ -279,6 +290,17 @@ parameters_schema:
           type: string
           enum: [npv_zero, irr_non_negative]
           default: npv_zero
+        target_irr_pct:
+          type: number
+          minimum: 0.0
+          default: 0.0
+          engineering_semantics:
+            label:
+              zh-CN: 目标税后内部收益率（%）
+              en-US: Target After-Tax IRR (%)
+            description:
+              zh-CN: 当 target_mode 为 irr_non_negative 时，反求满足 IRR(θ) ≥ target_irr_pct 的临界阈值（默认 0.0%）。
+              en-US: Threshold percentage used when target_mode is irr_non_negative, solving IRR(θ) >= target_irr_pct (default 0.0%).
         targets:
           type: array
           maxItems: 16
@@ -290,6 +312,12 @@ parameters_schema:
               kind:
                 type: string
                 enum: [unit_price, total_price, subsidy, peak_valley_spread]
+              adverse_direction:
+                type: string
+                enum: [increase, decrease]
+              target_irr_pct:
+                type: number
+                minimum: 0.0
               slot:
                 type: string
                 enum: [candidate, baseline]

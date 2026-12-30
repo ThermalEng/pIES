@@ -22,6 +22,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from iesplan import dataset as dataset_domain
+from iesplan import identity as identity_domain
 from iesplan import project as project_domain
 from iesplan import results as results_domain
 from iesplan import tasks as tasks_domain
@@ -1598,4 +1599,210 @@ def get_post_solve_evidence_case(
         "status": pkg.status,
         "created_at": pkg.created_at,
         "content": payload,
+    }
+
+
+def list_selectable_post_solve_tasks_case(
+    db: Session,
+    *,
+    host_project_id: int,
+    user_id: int,
+) -> list[dict[str, Any]]:
+    """列出当前用户可访问的跨项目已完成与在途（running/queued）求解任务供算后评价绑定。"""
+    user = identity_domain.get_user(db, user_id)
+    if user is None:
+        raise NotFoundError(f"用户 #{user_id} 不存在")
+    ensure_access(db, user, host_project_id, "view")
+
+    is_admin = "admin" in identity_domain.user_roles(db, user.id)
+    projects: list[Any] = []
+    proj_cursor: int | None = None
+    while True:
+        page = (
+            project_domain.list_projects(db, statuses=["active", "archived"], cursor=proj_cursor)
+            if is_admin
+            else project_domain.list_projects(
+                db, owner_id=user.id, statuses=["active", "archived"], cursor=proj_cursor
+            )
+        )
+        projects.extend(page.items)
+        if page.next_cursor is None:
+            break
+        proj_cursor = page.next_cursor
+
+    selectable_statuses = ("completed", "running", "queued")
+    compute_types = frozenset(tasks_domain.SUBMITTABLE_COMPUTE_TYPES)
+    feasible_outcomes = frozenset({"normal_completion", "restricted_results"})
+    snapshot_cache: dict[int, Any] = {}
+    task_page_size = 200
+    items: list[dict[str, Any]] = []
+    for proj in projects:
+        is_current = proj.id == host_project_id
+        for status_filter in selectable_statuses:
+            task_cursor: int | None = None
+            while True:
+                batch = tasks_domain.list_tasks(
+                    db,
+                    proj.id,
+                    status=status_filter,
+                    limit=task_page_size,
+                    cursor=task_cursor,
+                )
+                for task in batch:
+                    if task.type not in compute_types:
+                        continue
+                    has_feasible = (
+                        task.status == "completed" and task.business_outcome in feasible_outcomes
+                    )
+                    discount_rate: str | None = None
+                    currency: str | None = str(proj.currency) if proj.currency else None
+                    if task.calc_snapshot_id is not None:
+                        snap = snapshot_cache.get(task.calc_snapshot_id)
+                        if task.calc_snapshot_id not in snapshot_cache:
+                            snap = tasks_domain.get_snapshot(db, task.calc_snapshot_id)
+                            snapshot_cache[task.calc_snapshot_id] = snap
+                        if snap is not None and isinstance(snap.evaluation, Mapping):
+                            raw_dr = snap.evaluation.get("discount_rate")
+                            if raw_dr is not None:
+                                discount_rate = str(raw_dr)
+                            if currency is None and snap.evaluation.get("currency") is not None:
+                                currency = str(snap.evaluation["currency"])
+                    items.append(
+                        {
+                            "task_id": task.id,
+                            "project_id": proj.id,
+                            "project_name": proj.name,
+                            "is_current_project": is_current,
+                            "status": task.status,
+                            "has_feasible_solution": has_feasible,
+                            "created_at": task.created_at,
+                            "discount_rate": discount_rate,
+                            "currency": currency,
+                            "label": f"#{task.id} · {proj.name} ({task.status})",
+                        }
+                    )
+                if len(batch) < task_page_size:
+                    break
+                task_cursor = batch[-1].id
+    items.sort(key=lambda row: (not row["is_current_project"], -int(row["task_id"])))
+    return items
+
+
+def list_post_solve_sensitivity_targets_case(
+    db: Session,
+    *,
+    host_project_id: int,
+    task_id: int,
+    user_id: int,
+) -> dict[str, Any]:
+    """从指定任务的冻结计算快照提取可扰动的外部能源载体及设备经济目标清单。"""
+    user = identity_domain.get_user(db, user_id)
+    if user is None:
+        raise NotFoundError(f"用户 #{user_id} 不存在")
+    ensure_access(db, user, host_project_id, "view")
+
+    task = tasks_domain.get_task(db, task_id)
+    if task is None:
+        raise NotFoundError(f"任务 #{task_id} 不存在")
+    ensure_access(db, user, task.project_id, "view")
+    if task.calc_snapshot_id is None:
+        raise ResultInvalidRequestError(
+            f"任务 #{task_id} 缺少冻结计算快照（calc_snapshot_id），无法读取敏感性分析目标"
+        )
+    snap = tasks_domain.get_snapshot(db, task.calc_snapshot_id)
+    if snap is None or not snap.canonical_assembly_text:
+        raise ResultInvalidRequestError(
+            f"任务 #{task_id} 绑定的计算快照 #{task.calc_snapshot_id} 缺少规范装配文档"
+        )
+
+    doc = json.loads(snap.canonical_assembly_text)
+    raw_devices = doc.get("devices") if isinstance(doc, Mapping) else None
+    carriers_set: set[str] = set()
+    devices_out: list[dict[str, Any]] = []
+
+    if isinstance(raw_devices, Mapping):
+        for device_id in sorted(raw_devices):
+            node = raw_devices[device_id]
+            if not isinstance(node, Mapping):
+                continue
+            econ = node.get("economics") if isinstance(node.get("economics"), Mapping) else {}
+            ifaces = node.get("interfaces") if isinstance(node.get("interfaces"), Mapping) else {}
+
+            construction_items: list[dict[str, Any]] = []
+            for item in econ.get("construction") or ():
+                if not isinstance(item, Mapping) or not item.get("id"):
+                    continue
+                props = sorted(
+                    {
+                        str(lin["property"])
+                        for lin in (item.get("linear") or ())
+                        if isinstance(lin, Mapping) and lin.get("property")
+                    }
+                )
+                construction_items.append(
+                    {
+                        "item_id": str(item["id"]),
+                        "properties": props,
+                    }
+                )
+
+            maintenance_items: list[dict[str, Any]] = []
+            for item in econ.get("maintenance") or ():
+                if not isinstance(item, Mapping) or not item.get("id"):
+                    continue
+                prop_val = item.get("property")
+                props = [str(prop_val)] if isinstance(prop_val, str) and prop_val else []
+                maintenance_items.append(
+                    {
+                        "item_id": str(item["id"]),
+                        "properties": props,
+                    }
+                )
+
+            ports_out: list[dict[str, Any]] = []
+            tariffs = econ.get("energy_tariffs")
+            if isinstance(tariffs, Mapping):
+                for port_id in sorted(tariffs):
+                    tariff = tariffs[port_id]
+                    if not isinstance(tariff, Mapping):
+                        continue
+                    iface_spec = ifaces.get(port_id) if isinstance(ifaces.get(port_id), Mapping) else {}
+                    carrier = str(iface_spec.get("carrier") or "")
+                    if carrier:
+                        carriers_set.add(carrier)
+                    components: list[str] = ["energy_tariff"]
+                    if tariff.get("max_capacity_charge") is not None:
+                        components.append("max_capacity_charge")
+                    ports_out.append(
+                        {
+                            "port_id": str(port_id),
+                            "carrier": carrier,
+                            "components": components,
+                        }
+                    )
+
+            if not construction_items and not maintenance_items and not ports_out:
+                continue
+
+            src_proto = node.get("source_prototype")
+            model_ref = (
+                str(src_proto.get("id"))
+                if isinstance(src_proto, Mapping) and src_proto.get("id")
+                else str(node.get("category") or "")
+            )
+            devices_out.append(
+                {
+                    "device_id": str(device_id),
+                    "model_ref": model_ref,
+                    "construction_items": construction_items,
+                    "maintenance_items": maintenance_items,
+                    "ports": ports_out,
+                }
+            )
+
+    return {
+        "task_id": task_id,
+        "project_id": task.project_id,
+        "carriers": sorted(carriers_set),
+        "devices": devices_out,
     }

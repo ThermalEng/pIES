@@ -55,6 +55,7 @@ _ALLOWED_PARAM_KEYS = frozenset(
         "energy_price_deltas_pct",
         "discount_rate_deltas_pp",
         "near_zero_npv_threshold",
+        "target_irr_pct",
         "carrier_deltas_pct",
         "item_perturbations",
         "breakeven",
@@ -174,6 +175,10 @@ def _load_params(work_in: Path) -> dict[str, Any]:
     if not math.isfinite(near_zero) or near_zero < 0.0:
         raise ValueError("parameter 'near_zero_npv_threshold' must be >= 0")
 
+    target_irr_pct = _parse_non_negative_number(
+        raw.get("target_irr_pct"), "target_irr_pct", default=0.0
+    )
+
     carrier_raw = raw.get("carrier_deltas_pct") or ()
     carrier_grids: dict[str, tuple[float, ...]] = {}
     if isinstance(carrier_raw, Mapping):
@@ -270,6 +275,7 @@ def _load_params(work_in: Path) -> dict[str, Any]:
             max_value=100.0,
         ),
         "near_zero_npv_threshold": near_zero,
+        "target_irr_pct": target_irr_pct,
         "carrier_deltas_pct": carrier_grids,
         "item_perturbations": tuple(item_specs),
         "breakeven": breakeven,
@@ -391,22 +397,28 @@ def _bisect_root(
     f_lo: float,
     tol: float,
     max_iter: int = 48,
-) -> float | None:
+) -> tuple[float | None, dict[str, Any] | None]:
+    if abs(f_lo) <= tol:
+        return lo, None
     a, b, fa = lo, hi, f_lo
     for _ in range(max_iter):
         mid = 0.5 * (a + b)
         if abs(b - a) <= tol:
-            return mid
+            return mid, None
         f_mid, _irr_st, err = eval_fn(mid)
         if f_mid is None or err is not None:
-            return None
+            return None, {
+                "start": min(a, b),
+                "end": max(a, b),
+                "reason": err or "unevaluable",
+            }
         if abs(f_mid) <= tol:
-            return mid
+            return mid, None
         if (fa > 0) == (f_mid > 0):
             a, fa = mid, f_mid
         else:
             b = mid
-    return 0.5 * (a + b)
+    return 0.5 * (a + b), None
 
 
 def _golden_extremum(
@@ -417,14 +429,24 @@ def _golden_extremum(
     find_max: bool,
     tol: float,
     max_iter: int = 36,
-) -> tuple[float, float] | None:
+) -> tuple[tuple[float, float] | None, dict[str, Any] | None]:
     a, b = lo, hi
     c = b - _GOLDEN_RATIO * (b - a)
     d = a + _GOLDEN_RATIO * (b - a)
     fc, _, err_c = eval_fn(c)
+    if fc is None or err_c is not None:
+        return None, {
+            "start": min(a, b),
+            "end": max(a, b),
+            "reason": err_c or "unevaluable",
+        }
     fd, _, err_d = eval_fn(d)
-    if fc is None or fd is None or err_c is not None or err_d is not None:
-        return None
+    if fd is None or err_d is not None:
+        return None, {
+            "start": min(a, b),
+            "end": max(a, b),
+            "reason": err_d or "unevaluable",
+        }
     for _ in range(max_iter):
         if abs(b - a) <= tol:
             break
@@ -434,18 +456,41 @@ def _golden_extremum(
             c = b - _GOLDEN_RATIO * (b - a)
             fc, _, err_c = eval_fn(c)
             if fc is None or err_c is not None:
-                return None
+                return None, {
+                    "start": min(a, b),
+                    "end": max(a, b),
+                    "reason": err_c or "unevaluable",
+                }
         else:
             a, c, fc = c, d, fd
             d = a + _GOLDEN_RATIO * (b - a)
             fd, _, err_d = eval_fn(d)
             if fd is None or err_d is not None:
-                return None
+                return None, {
+                    "start": min(a, b),
+                    "end": max(a, b),
+                    "reason": err_d or "unevaluable",
+                }
     x_opt = 0.5 * (a + b)
     f_opt, _, err_opt = eval_fn(x_opt)
     if f_opt is None or err_opt is not None:
-        return None
-    return x_opt, f_opt
+        return None, {
+            "start": min(a, b),
+            "end": max(a, b),
+            "reason": err_opt or "unevaluable",
+        }
+    return (x_opt, f_opt), None
+
+
+def _parse_non_negative_number(raw: Any, name: str, default: float = 0.0) -> float:
+    if raw is None:
+        return default
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError(f"parameter {name!r} must be a finite number >= 0")
+    val = float(raw)
+    if not math.isfinite(val) or val < 0.0:
+        raise ValueError(f"parameter {name!r} must be a finite number >= 0")
+    return 0.0 if val == 0.0 else val
 
 
 def solve_breakeven_scan(
@@ -455,8 +500,10 @@ def solve_breakeven_scan(
     min_value: float,
     max_value: float,
     step: float,
+    threshold_value: float = 0.0,
+    adverse_direction: str = "increase",
     tolerance: float = 1e-3,
-    tangent_tol: float = 1e-2,
+    tangent_tol: float | None = None,
 ) -> dict[str, Any]:
     """Scan `[min_value, max_value]` at `step` to solve threshold crossings and safety margin.
 
@@ -473,6 +520,16 @@ def solve_breakeven_scan(
         raise ValueError("breakeven max_value must be greater than min_value")
     if step <= 0.0:
         raise ValueError("breakeven step must be positive")
+    if adverse_direction not in ("increase", "decrease"):
+        raise ValueError(
+            f"breakeven adverse_direction must be 'increase' or 'decrease', got {adverse_direction!r}"
+        )
+
+    def _shifted_fn(x: float) -> tuple[float | None, str | None, str | None]:
+        raw_val, irr_st, err = eval_fn(x)
+        if raw_val is None or err is not None:
+            return None, irr_st, err
+        return raw_val - threshold_value, irr_st, None
 
     grid: list[float] = []
     cur = min_value
@@ -500,7 +557,7 @@ def solve_breakeven_scan(
                     "x": x,
                     "metric": val,
                     "irr_status": irr_st,
-                    "passing": val >= -tolerance,
+                    "passing": (val - threshold_value) >= -tolerance,
                     "error": None,
                 }
             )
@@ -509,110 +566,170 @@ def solve_breakeven_scan(
     unevaluable_intervals: list[dict[str, Any]] = []
     crossings: list[float] = []
     tangent_points: list[float] = []
+    refined_segments: list[tuple[float, float, str]] = []
+    refine_tol = min(tolerance, step * 1e-4)
+    effective_tangent_tol = tolerance if tangent_tol is None else min(tangent_tol, tolerance)
+
+    def _split_crossing_subseg(
+        x_a: float,
+        x_b: float,
+        f_a: float,
+        state_a: str,
+        state_b: str,
+    ) -> None:
+        root, uneval = _bisect_root(_shifted_fn, x_a, x_b, f_a, refine_tol)
+        if uneval is not None:
+            unevaluable_intervals.append(uneval)
+            u_s = max(x_a, float(uneval["start"]))
+            u_e = min(x_b, float(uneval["end"]))
+            if u_s > x_a:
+                refined_segments.append((x_a, u_s, state_a))
+            refined_segments.append((u_s, u_e, "unevaluable"))
+            if x_b > u_e:
+                refined_segments.append((u_e, x_b, state_b))
+            return
+        if root is not None:
+            if not any(abs(c - root) <= tolerance * 2 for c in crossings):
+                crossings.append(root)
+            if root > x_a:
+                refined_segments.append((x_a, root, state_a))
+            if x_b > root:
+                refined_segments.append((root, x_b, state_b))
+            return
+        refined_segments.append((x_a, x_b, state_a))
 
     for idx in range(len(samples) - 1):
         left = samples[idx]
         right = samples[idx + 1]
+        xl = float(left["x"])
+        xr = float(right["x"])
         if left["metric"] is None or right["metric"] is None:
             unevaluable_intervals.append(
                 {
-                    "start": left["x"],
-                    "end": right["x"],
+                    "start": xl,
+                    "end": xr,
                     "reason": left["error"] or right["error"] or "unevaluable",
                 }
             )
+            refined_segments.append((xl, xr, "unevaluable"))
             continue
 
-        fl = float(left["metric"])
-        fr = float(right["metric"])
-        xl = float(left["x"])
-        xr = float(right["x"])
+        fl = float(left["metric"]) - threshold_value
+        fr = float(right["metric"]) - threshold_value
+        state_l = "pass" if bool(left["passing"]) else "fail"
+        state_r = "pass" if bool(right["passing"]) else "fail"
 
-        # Exact/near-zero on grid point (potential tangency or crossing)
-        if abs(fl) <= tangent_tol:
-            if idx > 0 and idx < len(samples) - 1:
-                prev_m = samples[idx - 1]["metric"]
-                if prev_m is not None and (float(prev_m) >= 0) == (fr >= 0):
-                    if not any(abs(tp - xl) <= tolerance * 2 for tp in tangent_points):
-                        tangent_points.append(xl)
+        # Exact/near-threshold on left grid point (crossing vs tangency)
+        if abs(fl) <= effective_tangent_tol:
+            if idx > 0 and samples[idx - 1]["metric"] is not None:
+                f_prev = float(samples[idx - 1]["metric"]) - threshold_value
+                if abs(f_prev) > effective_tangent_tol and abs(fr) > effective_tangent_tol:
+                    if (f_prev > 0) == (fr > 0):
+                        if not any(abs(tp - xl) <= tolerance * 2 for tp in tangent_points):
+                            tangent_points.append(xl)
+                        if f_prev < 0 and fr < 0:
+                            refined_segments.append((xl, xl, "pass"))
+                    else:
+                        if not any(abs(c - xl) <= tolerance * 2 for c in crossings):
+                            crossings.append(xl)
+            elif abs(fr) > effective_tangent_tol:
+                if fr < 0:
+                    refined_segments.append((xl, xl, "pass"))
+                if not any(abs(c - xl) <= tolerance * 2 for c in crossings):
+                    crossings.append(xl)
+            refined_segments.append((xl, xr, state_r))
+            continue
+
+        # Exact/near-threshold on right grid point (last step or pre-unevaluable)
+        if abs(fr) <= effective_tangent_tol:
+            refined_segments.append((xl, xr, state_l))
+            is_last_edge = idx == len(samples) - 2
+            next_uneval = not is_last_edge and samples[idx + 2]["metric"] is None
+            if is_last_edge or next_uneval:
+                if fl < -effective_tangent_tol:
+                    refined_segments.append((xr, xr, "pass"))
+                if abs(fl) > effective_tangent_tol and not any(
+                    abs(c - xr) <= tolerance * 2 for c in crossings
+                ):
+                    crossings.append(xr)
             continue
 
         if (fl > 0) != (fr > 0):
-            root = _bisect_root(eval_fn, xl, xr, fl, min(tolerance, step * 1e-4))
-            if root is not None:
-                if not any(abs(c - root) <= tolerance * 2 for c in crossings):
-                    crossings.append(root)
+            _split_crossing_subseg(xl, xr, fl, state_l, state_r)
         else:
             # Same sign: golden-section refinement to detect off-grid tangency or interior crossing
             find_max = fl < 0 and fr < 0
-            ext = _golden_extremum(
-                eval_fn,
+            ext, uneval_ext = _golden_extremum(
+                _shifted_fn,
                 xl,
                 xr,
                 find_max=find_max,
-                tol=min(tolerance, step * 1e-4),
+                tol=refine_tol,
             )
-            if ext is not None:
+            if uneval_ext is not None:
+                unevaluable_intervals.append(uneval_ext)
+                u_s = max(xl, float(uneval_ext["start"]))
+                u_e = min(xr, float(uneval_ext["end"]))
+                if u_s > xl:
+                    refined_segments.append((xl, u_s, state_l))
+                refined_segments.append((u_s, u_e, "unevaluable"))
+                if xr > u_e:
+                    refined_segments.append((u_e, xr, state_r))
+            elif ext is not None:
                 x_ext, f_ext = ext
-                if abs(f_ext) <= tangent_tol:
+                if abs(f_ext) <= effective_tangent_tol:
                     if not any(abs(tp - x_ext) <= step * 0.05 for tp in tangent_points):
                         tangent_points.append(x_ext)
-                elif (fl < 0 and f_ext > tangent_tol) or (fl > 0 and f_ext < -tangent_tol):
-                    r1 = _bisect_root(eval_fn, xl, x_ext, fl, min(tolerance, step * 1e-4))
-                    r2 = _bisect_root(eval_fn, x_ext, xr, f_ext, min(tolerance, step * 1e-4))
-                    for r in (r1, r2):
-                        if r is not None and not any(abs(c - r) <= tolerance * 2 for c in crossings):
-                            crossings.append(r)
+                    if fl < 0 and fr < 0:
+                        refined_segments.append((xl, x_ext, "fail"))
+                        refined_segments.append((x_ext, x_ext, "pass"))
+                        refined_segments.append((x_ext, xr, "fail"))
+                    else:
+                        refined_segments.append((xl, xr, state_l))
+                elif (fl < 0 and f_ext > effective_tangent_tol) or (
+                    fl > 0 and f_ext < -effective_tangent_tol
+                ):
+                    state_mid = "pass" if f_ext >= -tolerance else "fail"
+                    _split_crossing_subseg(xl, x_ext, fl, state_l, state_mid)
+                    _split_crossing_subseg(x_ext, xr, f_ext, state_mid, state_r)
+                else:
+                    refined_segments.append((xl, xr, state_l))
+            else:
+                refined_segments.append((xl, xr, state_l))
 
     crossings.sort()
     tangent_points.sort()
 
-    # Build contiguous passing intervals strictly within evaluable segments
+    # Build contiguous passing intervals strictly from the refined partition
     passing_intervals: list[dict[str, Any]] = []
     cur_start: float | None = None
+    cur_end: float | None = None
     cur_start_blocked = False
-    for idx, s in enumerate(samples):
-        if s["metric"] is None:
-            if cur_start is not None:
-                prev_x = float(samples[idx - 1]["x"])
+    prev_state: str | None = None
+    for seg_start, seg_end, state in refined_segments:
+        if state == "pass":
+            if cur_start is None:
+                cur_start = seg_start
+                cur_start_blocked = prev_state == "unevaluable"
+            cur_end = seg_end
+        else:
+            if cur_start is not None and cur_end is not None:
                 passing_intervals.append(
                     {
                         "start": cur_start,
-                        "end": prev_x,
+                        "end": cur_end,
                         "left_blocked": cur_start_blocked,
-                        "right_blocked": True,
+                        "right_blocked": state == "unevaluable",
                     }
                 )
                 cur_start = None
-            continue
-        is_pass = bool(s["passing"])
-        x_val = float(s["x"])
-        if cur_start is None and is_pass:
-            cur_start = x_val
-            cur_start_blocked = idx > 0 and samples[idx - 1]["metric"] is None
-            if idx > 0 and samples[idx - 1]["metric"] is not None:
-                xl = float(samples[idx - 1]["x"])
-                seg_roots = [r for r in crossings if xl <= r <= x_val]
-                if seg_roots:
-                    cur_start = seg_roots[-1]
-        elif cur_start is not None and not is_pass:
-            xl = float(samples[idx - 1]["x"])
-            seg_roots = [r for r in crossings if xl <= r <= x_val]
-            end_x = seg_roots[0] if seg_roots else xl
-            passing_intervals.append(
-                {
-                    "start": cur_start,
-                    "end": end_x,
-                    "left_blocked": cur_start_blocked,
-                    "right_blocked": False,
-                }
-            )
-            cur_start = None
-    if cur_start is not None:
+                cur_end = None
+        prev_state = state
+    if cur_start is not None and cur_end is not None:
         passing_intervals.append(
             {
                 "start": cur_start,
-                "end": float(samples[-1]["x"]),
+                "end": cur_end,
                 "left_blocked": cur_start_blocked,
                 "right_blocked": False,
             }
@@ -650,15 +767,27 @@ def solve_breakeven_scan(
     safety_margin_pct: float | None = None
     blocked_by_unevaluable = False
     if current_interval is not None:
-        if current_interval["right_blocked"]:
-            blocked_by_unevaluable = True
-        elif current_interval["end"] < max_value - tolerance:
-            adverse_threshold = float(current_interval["end"])
-            safety_margin = adverse_threshold - current_quote
-            if abs(current_quote) > 1e-9:
-                safety_margin_pct = safety_margin / abs(current_quote) * 100.0
+        if adverse_direction == "increase":
+            if current_interval["right_blocked"]:
+                blocked_by_unevaluable = True
+            elif current_interval["end"] < max_value - tolerance:
+                adverse_threshold = float(current_interval["end"])
+                safety_margin = adverse_threshold - current_quote
+                if abs(current_quote) > 1e-9:
+                    safety_margin_pct = safety_margin / abs(current_quote) * 100.0
+        else:
+            if current_interval["left_blocked"]:
+                blocked_by_unevaluable = True
+            elif current_interval["start"] > min_value + tolerance:
+                adverse_threshold = float(current_interval["start"])
+                safety_margin = current_quote - adverse_threshold
+                if abs(current_quote) > 1e-9:
+                    safety_margin_pct = safety_margin / abs(current_quote) * 100.0
 
-    max_passing_quote: float | None = (
+    min_passing_value: float | None = (
+        min(float(iv["start"]) for iv in passing_intervals) if passing_intervals else None
+    )
+    max_passing_value: float | None = (
         max(float(iv["end"]) for iv in passing_intervals) if passing_intervals else None
     )
 
@@ -667,7 +796,8 @@ def solve_breakeven_scan(
         "has_unevaluable_intervals": has_uneval,
         "unevaluable_intervals": unevaluable_intervals,
         "current_quote": current_quote,
-        "threshold_value": 0.0,
+        "threshold_value": threshold_value,
+        "adverse_direction": adverse_direction,
         "crossings": crossings,
         "tangent_points": tangent_points,
         "passing_intervals": passing_intervals,
@@ -676,7 +806,9 @@ def solve_breakeven_scan(
         "current_safety_margin": safety_margin,
         "current_safety_margin_pct": safety_margin_pct,
         "blocked_by_unevaluable": blocked_by_unevaluable,
-        "max_passing_quote_in_scan": max_passing_quote,
+        "min_passing_value_in_scan": min_passing_value,
+        "max_passing_value_in_scan": max_passing_value,
+        "max_passing_quote_in_scan": max_passing_value,
         "scan_range": [min_value, max_value],
         "scan_step": step,
         "tolerance": tolerance,
@@ -773,6 +905,7 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
         cand_item_scales: Mapping[tuple[str, ...], float] | None = None,
         base_item_scales: Mapping[tuple[str, ...], float] | None = None,
         annual_subsidy_delta: float = 0.0,
+        tou_spread_scale: float = 1.0,
     ) -> ScenarioEvaluation:
         cs = _pct_to_scale(capex_pct)
         os_ = _pct_to_scale(om_pct)
@@ -787,6 +920,7 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
                 item_scales=cand_item_scales,
                 bypass_comparison=False,
                 annual_subsidy_delta=annual_subsidy_delta,
+                tou_spread_scale=tou_spread_scale,
             )
         assert base_task_base is not None
         # Dual-task mode: ALWAYS bypass legacy difference subtraction on both tasks
@@ -799,6 +933,7 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
             item_scales=cand_item_scales,
             bypass_comparison=True,
             annual_subsidy_delta=annual_subsidy_delta,
+            tou_spread_scale=tou_spread_scale,
         )
         b_res = base_task_base.evaluate_scenario(
             capex_scale=cs,
@@ -808,6 +943,7 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
             carrier_scales=carrier_scales,
             item_scales=base_item_scales,
             bypass_comparison=True,
+            tou_spread_scale=tou_spread_scale,
         )
         return evaluate_flows_incremental(
             c_res.eval_flows,
@@ -1228,7 +1364,13 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
         },
     ]
 
-    # 2D Heatmap: Energy Price (%) x CAPEX (%)
+    global_target_irr_pct = _parse_non_negative_number(
+        breakeven_cfg.get("target_irr_pct") if breakeven_cfg is not None else None,
+        "breakeven.target_irr_pct",
+        default=float(params["target_irr_pct"]),
+    )
+
+    # 2D Heatmaps: Energy Price (%) x CAPEX (%) for BOTH NPV and IRR
     heatmap_chart = {
         "id": "heatmap_energy_price_x_capex_npv",
         "title": {
@@ -1263,7 +1405,50 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
         ],
     }
 
-    charts: list[dict[str, Any]] = [tornado_chart, *pct_charts, *pp_charts, heatmap_chart]
+    irr_heatmap_chart = {
+        "id": "heatmap_energy_price_x_capex_irr",
+        "title": {
+            "zh-CN": (
+                f"能源价格（%）× 建设造价（%）税后 IRR 热力图（达标门槛：{global_target_irr_pct:g}%）"
+            ),
+            "en-US": (
+                f"2D After-Tax IRR Heatmap: Energy Price (%) × CAPEX (%) "
+                f"(Pass Threshold: {global_target_irr_pct:g}%)"
+            ),
+        },
+        "x_label": {"zh-CN": "建设造价扰动", "en-US": "CAPEX Shift"},
+        "x_unit": "%",
+        "y_label": {"zh-CN": "能源价格扰动", "en-US": "Energy Price Shift"},
+        "y_unit": "%",
+        "chart_type": "heatmap",
+        "x_values": [_fmt_shift(cx, "%") for cx in capex_grid],
+        "y_values": [_fmt_shift(ep, "%") for ep in energy_grid],
+        "baseline_point": {
+            "x": _fmt_shift(0.0, "%"),
+            "y": _fmt_shift(0.0, "%"),
+            "label": {"zh-CN": "基准点", "en-US": "Baseline"},
+        },
+        "series": [
+            {
+                "id": f"ep_irr_{idx}",
+                "label": _fmt_shift(ep, "%"),
+                "unit": "%",
+                "values": [
+                    _irr_pct(matrix_results[(ep, cx)].result)
+                    for cx in capex_grid
+                ],
+            }
+            for idx, ep in enumerate(energy_grid)
+        ],
+    }
+
+    charts: list[dict[str, Any]] = [
+        tornado_chart,
+        *pct_charts,
+        *pp_charts,
+        heatmap_chart,
+        irr_heatmap_chart,
+    ]
 
     # Optional breakeven analysis
     breakeven_outputs: list[dict[str, Any]] = []
@@ -1274,6 +1459,15 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
             slot = str(t_cfg.get("slot") or "candidate")
             label = str(t_cfg.get("label") or f"{kind}_{idx}")
             tol = float(t_cfg.get("tolerance") or 1e-3)
+            target_irr_pct = _parse_non_negative_number(
+                t_cfg.get("target_irr_pct"),
+                f"breakeven.targets[{idx}].target_irr_pct",
+                default=global_target_irr_pct,
+            )
+            threshold_value = target_irr_pct if target_mode == "irr_non_negative" else 0.0
+            default_adverse = "decrease" if kind in ("subsidy", "peak_valley_spread") else "increase"
+            adverse_direction = str(t_cfg.get("adverse_direction") or default_adverse)
+            baseline_spread_cny_kwh: float | None = None
             if kind == "total_price":
                 base_cap = float(base_res.construction_total)
                 cur_val = float(t_cfg.get("current_value", base_cap))
@@ -1302,6 +1496,8 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
                     min_value=min_v,
                     max_value=max_v,
                     step=step_v,
+                    threshold_value=threshold_value,
+                    adverse_direction=adverse_direction,
                     tolerance=tol,
                 )
             elif kind == "subsidy":
@@ -1327,6 +1523,8 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
                     min_value=min_v,
                     max_value=max_v,
                     step=step_v,
+                    threshold_value=threshold_value,
+                    adverse_direction=adverse_direction,
                     tolerance=tol,
                 )
             elif kind == "unit_price":
@@ -1368,24 +1566,30 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
                     min_value=min_v,
                     max_value=max_v,
                     step=step_v,
+                    threshold_value=threshold_value,
+                    adverse_direction=adverse_direction,
                     tolerance=tol,
                 )
             else:
-                cur_val = float(t_cfg.get("current_value", 1.0))
+                baseline_spread_cny_kwh = cand_base.baseline_peak_valley_spread_cny_per_kwh()
+                if baseline_spread_cny_kwh is not None and baseline_spread_cny_kwh > 0.0:
+                    cur_val = float(baseline_spread_cny_kwh)
+                else:
+                    cur_val = float(t_cfg.get("current_value", 0.0))
                 min_v = float(t_cfg.get("min_value", 0.0))
                 max_v = float(t_cfg.get("max_value", max(cur_val * 2.5, 1.0)))
                 step_v = float(t_cfg.get("step", max((max_v - min_v) / 20.0, 1e-3)))
 
                 def _eval_spread(
                     x: float,
-                    _cur: float = cur_val,
+                    _base_spread: float | None = baseline_spread_cny_kwh,
                     _mode: str = target_mode,
                 ) -> tuple[float | None, str | None, str | None]:
-                    if abs(_cur) <= 1e-9:
-                        return None, None, "zero_base_spread"
-                    pct = (x / _cur - 1.0) * 100.0
+                    if _base_spread is None or _base_spread <= 1e-12:
+                        return None, None, "no_tou_tariff_spread"
+                    spread_scale = x / _base_spread
                     try:
-                        r = _run_one(energy_pct=pct)
+                        r = _run_one(tou_spread_scale=spread_scale)
                     except ValueError as exc:
                         return None, None, str(exc)
                     metric = (r.irr * 100.0 if r.irr is not None else None) if _mode == "irr_non_negative" else float(r.npv)
@@ -1397,14 +1601,30 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
                     min_value=min_v,
                     max_value=max_v,
                     step=step_v,
+                    threshold_value=threshold_value,
+                    adverse_direction=adverse_direction,
                     tolerance=tol,
                 )
 
             res_be["kind"] = kind
             res_be["label"] = label
             res_be["target_mode"] = target_mode
+            res_be["target_irr_pct"] = target_irr_pct
+            if kind == "peak_valley_spread":
+                res_be["baseline_peak_valley_spread_cny_per_kwh"] = baseline_spread_cny_kwh
+                res_be["min_effective_peak_valley_spread_cny_per_kwh"] = res_be[
+                    "adverse_threshold"
+                ]
             breakeven_outputs.append(res_be)
 
+            ref_label = (
+                {
+                    "zh-CN": f"目标 IRR ({target_irr_pct:g}%)",
+                    "en-US": f"Target IRR ({target_irr_pct:g}%)",
+                }
+                if target_mode == "irr_non_negative"
+                else {"zh-CN": "门槛线", "en-US": "Threshold (0)"}
+            )
             charts.append(
                 {
                     "id": f"breakeven_{idx}",
@@ -1423,8 +1643,8 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
                     "reference_lines": [
                         {
                             "axis": "y",
-                            "value": 0,
-                            "label": {"zh-CN": "门槛线", "en-US": "Threshold (0)"},
+                            "value": threshold_value,
+                            "label": ref_label,
                             "style": "dashed",
                         },
                         {
@@ -1620,8 +1840,17 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
                     {"id": "scan_status", "label": {"zh-CN": "扫描结论", "en-US": "Scan Status"}},
                     {"id": "has_uneval", "label": {"zh-CN": "含不可评价区间", "en-US": "Has Unevaluable"}},
                     {"id": "current_quote", "label": {"zh-CN": "当前报价", "en-US": "Current Quote"}},
+                    {"id": "adverse_direction", "label": {"zh-CN": "不利方向", "en-US": "Adverse Direction"}},
+                    {"id": "threshold_value", "label": {"zh-CN": "门槛值", "en-US": "Threshold"}},
                     {"id": "adverse_threshold", "label": {"zh-CN": "不利临界值", "en-US": "Adverse Threshold"}},
                     {"id": "safety_margin", "label": {"zh-CN": "连续安全余量", "en-US": "Safety Margin"}},
+                    {"id": "safety_margin_pct", "label": {"zh-CN": "相对安全余量", "en-US": "Safety Margin (%)"}, "unit": "%"},
+                    {"id": "current_passing_interval", "label": {"zh-CN": "当前连续达标区间", "en-US": "Current Passing Interval"}},
+                    {"id": "crossings", "label": {"zh-CN": "检测到交点", "en-US": "Detected Crossings"}},
+                    {"id": "scan_range", "label": {"zh-CN": "扫描范围", "en-US": "Scan Range"}},
+                    {"id": "scan_step", "label": {"zh-CN": "扫描步长", "en-US": "Scan Step"}},
+                    {"id": "tolerance", "label": {"zh-CN": "收敛容差", "en-US": "Tolerance"}},
+                    {"id": "min_passing", "label": {"zh-CN": "扫描内最低达标", "en-US": "Min Passing"}},
                     {"id": "max_passing", "label": {"zh-CN": "扫描内最高达标", "en-US": "Max Passing"}},
                 ],
                 "rows": [
@@ -1630,9 +1859,27 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
                         b["scan_status"],
                         b["has_unevaluable_intervals"],
                         b["current_quote"],
+                        b["adverse_direction"],
+                        b["threshold_value"],
                         b["adverse_threshold"],
                         b["current_safety_margin"],
-                        b["max_passing_quote_in_scan"],
+                        b["current_safety_margin_pct"],
+                        (
+                            f"[{b['current_passing_interval']['start']:.6g}, "
+                            f"{b['current_passing_interval']['end']:.6g}]"
+                            if b["current_passing_interval"] is not None
+                            else None
+                        ),
+                        (
+                            ", ".join(f"{c:.6g}" for c in b["crossings"])
+                            if b["crossings"]
+                            else None
+                        ),
+                        f"[{b['scan_range'][0]:.6g}, {b['scan_range'][1]:.6g}]",
+                        b["scan_step"],
+                        b["tolerance"],
+                        b["min_passing_value_in_scan"],
+                        b["max_passing_value_in_scan"],
                     ]
                     for b in breakeven_outputs
                 ],
@@ -1798,6 +2045,7 @@ def evaluate(work_in: Path, work_out: Path) -> dict[str, Any]:
                     for item in ranked_entries
                 ],
                 "available_carriers": list(cand_base.available_carriers()),
+                "target_irr_pct": global_target_irr_pct,
                 "breakeven": breakeven_outputs,
                 "scenarios_evaluated": len(memo),
                 "infeasible_scenarios": infeasible_scenarios,

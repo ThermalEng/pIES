@@ -238,6 +238,37 @@ def _serialize_post_solve_run(run: Any) -> dict[str, Any] | None:
     }
 
 
+@post_solve_router.get(
+    "/post-solve-evaluations/selectable-tasks",
+    summary="列出当前用户可绑定的跨项目已完成与在途求解任务",
+)
+def list_selectable_post_solve_tasks_endpoint(
+    project_id: int,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> dict[str, Any]:
+    return {
+        "items": results_app.list_selectable_post_solve_tasks_case(
+            db, host_project_id=project_id, user_id=user.id
+        )
+    }
+
+
+@post_solve_router.get(
+    "/post-solve-evaluations/sensitivity-targets",
+    summary="列出指定任务冻结快照中可扰动的载体与设备经济目标",
+)
+def list_post_solve_sensitivity_targets_endpoint(
+    project_id: int,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+    task_id: int = Query(gt=0),
+) -> dict[str, Any]:
+    return results_app.list_post_solve_sensitivity_targets_case(
+        db, host_project_id=project_id, task_id=task_id, user_id=user.id
+    )
+
+
 @post_solve_router.get("/post-solve-evaluations", summary="列出宿主项目算后评价配置")
 def list_post_solve_configs_endpoint(
     project_id: int,

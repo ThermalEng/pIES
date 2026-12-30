@@ -52,6 +52,7 @@ FINANCIAL_EVALUATION_VERSION = "1.0.0"
 
 _DEFAULT_MONTH_SPAN = (0, 0)
 _MIN_DISCOUNT_RATE = Decimal("-0.99")
+_JOULES_PER_KWH = 3_600_000.0
 
 _IRR_STATUS_MAP: dict[IRRStatus, IRREvaluationStatus] = {
     IRRStatus.unique: IRREvaluationStatus.normal,
@@ -175,6 +176,16 @@ class _BaseMaxCapItem:
     iface: str
     cat_id: str
     monthly_raws: tuple[tuple[int, int, float], ...]
+    carrier: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _TouTariffData:
+    p_vals: Sequence[float]
+    series_vals: Sequence[float]
+    factor: float
+    mean_price_si: float
+    base_spread_si: float
     carrier: str | None = None
 
 
@@ -427,6 +438,7 @@ class ForwardFinanceBase:
             | _BaseTariffItem
             | _BaseMaxCapItem
         ] = []
+        self._tou_tariffs: dict[tuple[str, str], _TouTariffData] = {}
         self._preaggregate_device_economics()
 
         self.base_discount_rate = Decimal(str(self.evaluation.discount_rate))
@@ -781,6 +793,26 @@ class ForwardFinanceBase:
                 monthly_raws.append((month, fin_year, raw_m))
 
             carrier = self._iface_carrier(inst, iface)
+            if pkind == "time_series":
+                all_prices = [
+                    float(p_vals[t])
+                    for _month, ms, me in self.month_spans
+                    for t in range(ms, me)
+                ]
+                if all_prices:
+                    mean_p = sum(all_prices) / len(all_prices)
+                    base_spread = max(all_prices) - min(all_prices)
+                else:
+                    mean_p = 0.0
+                    base_spread = 0.0
+                self._tou_tariffs[(inst, iface)] = _TouTariffData(
+                    p_vals=p_vals,
+                    series_vals=series_vals,
+                    factor=factor,
+                    mean_price_si=mean_p,
+                    base_spread_si=base_spread,
+                    carrier=carrier,
+                )
             self._base_econ_items.append(
                 _BaseTariffItem(
                     inst=inst,
@@ -819,6 +851,18 @@ class ForwardFinanceBase:
                 carriers.add(item.carrier)
         return tuple(sorted(carriers))
 
+    def baseline_peak_valley_spread_cny_per_kwh(self, carrier: str | None = None) -> float | None:
+        """Return baseline peak-valley spread (CNY/kWh) across matching time-series tariffs."""
+        spreads: list[float] = []
+        for tou in self._tou_tariffs.values():
+            if carrier is not None and tou.carrier != carrier:
+                continue
+            if tou.base_spread_si > 0.0:
+                spreads.append(tou.base_spread_si * _JOULES_PER_KWH)
+        if not spreads:
+            return None
+        return max(spreads)
+
     def evaluate_scenario(
         self,
         *,
@@ -830,6 +874,8 @@ class ForwardFinanceBase:
         item_scales: Mapping[tuple[str, ...], float] | None = None,
         bypass_comparison: bool = False,
         annual_subsidy_delta: float = 0.0,
+        tou_spread_scale: float = 1.0,
+        peak_valley_spread_delta_cny_per_kwh: float = 0.0,
     ) -> ScenarioEvaluation:
         """Run complete forward tax-engine evaluation under scaled inputs in memory."""
         runner = _ScenarioRunner(
@@ -842,6 +888,8 @@ class ForwardFinanceBase:
             item_scales=item_scales,
             bypass_comparison=bypass_comparison,
             annual_subsidy_delta=annual_subsidy_delta,
+            tou_spread_scale=tou_spread_scale,
+            peak_valley_spread_delta_cny_per_kwh=peak_valley_spread_delta_cny_per_kwh,
         )
         return runner.run()
 
@@ -876,6 +924,8 @@ class _ScenarioRunner:
         "_item_scales",
         "_bypass_comparison",
         "_annual_subsidy_delta",
+        "_tou_spread_scale",
+        "_peak_valley_spread_delta_si",
         "_discount_rate_dec",
         "_construction_total",
         "_annual_energy_net",
@@ -916,6 +966,8 @@ class _ScenarioRunner:
         item_scales: Mapping[tuple[str, ...], float] | None = None,
         bypass_comparison: bool = False,
         annual_subsidy_delta: float = 0.0,
+        tou_spread_scale: float = 1.0,
+        peak_valley_spread_delta_cny_per_kwh: float = 0.0,
     ) -> None:
         self._base = base
         self._capex_scale = float(capex_scale)
@@ -925,6 +977,10 @@ class _ScenarioRunner:
         self._item_scales = dict(item_scales) if item_scales else {}
         self._bypass_comparison = bool(bypass_comparison)
         self._annual_subsidy_delta = float(annual_subsidy_delta)
+        self._tou_spread_scale = float(tou_spread_scale)
+        self._peak_valley_spread_delta_si = (
+            float(peak_valley_spread_delta_cny_per_kwh) / _JOULES_PER_KWH
+        )
         delta_dec = Decimal(str(discount_rate_delta_pp)) / Decimal("100")
         self._discount_rate_dec = base.base_discount_rate + delta_dec
 
@@ -1125,7 +1181,42 @@ class _ScenarioRunner:
                 has_pool = cat.credit_pool is not None
                 cit_inc = bool(cat.cit_included)
                 is_sale = item.direction == "sale"
-                for month, fin_year, raw_m_base in item.monthly_raws:
+                tou_data = base._tou_tariffs.get((item.inst, item.iface))
+                perturb_tou = (
+                    tou_data is not None
+                    and tou_data.base_spread_si > 0.0
+                    and (
+                        self._tou_spread_scale != 1.0
+                        or self._peak_valley_spread_delta_si != 0.0
+                    )
+                )
+                if perturb_tou:
+                    assert tou_data is not None
+                    s_eff = self._tou_spread_scale + (
+                        self._peak_valley_spread_delta_si / tou_data.base_spread_si
+                    )
+                    mean_p = tou_data.mean_price_si
+                    p_vals = tou_data.p_vals
+                    s_vals = tou_data.series_vals
+                    factor = tou_data.factor
+                    tol_p = max(1e-15, abs(mean_p) * 1e-12)
+                    monthly_iter = []
+                    for month, ms, me in base.month_spans:
+                        m_total = 0.0
+                        for t in range(ms, me):
+                            p_new = mean_p + s_eff * (p_vals[t] - mean_p)
+                            if p_new < -tol_p:
+                                raise ValueError(
+                                    f"perturbed TOU tariff out of non-negative domain: "
+                                    f"inst={item.inst!r}, iface={item.iface!r}, step={t}, price={p_new}"
+                                )
+                            if p_new < 0.0:
+                                p_new = 0.0
+                            m_total += p_new * factor * s_vals[t]
+                        monthly_iter.append((month, (month - 1) // 12 + 1, m_total))
+                else:
+                    monthly_iter = item.monthly_raws
+                for month, fin_year, raw_m_base in monthly_iter:
                     raw_m = raw_m_base * s_ep
                     gross_m = raw_m * gm
                     ded_m = raw_m * dm

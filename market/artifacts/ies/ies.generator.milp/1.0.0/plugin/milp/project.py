@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import time
 from array import array
 from collections import Counter
@@ -367,6 +368,7 @@ def build_project_model_package_from_normalized(
     fixed_values_holder: list[Mapping[str, float]] | None = None,
     affine_substitutions_out: list[Any] | None = None,
     period_constraints_out: list[dict[str, Any]] | None = None,
+    scalar_constraints_out: list[dict[str, Any]] | None = None,
 ) -> tuple[
     SparseModel, Mapping[str, str], str, Mapping[str, object],
     tuple[Mapping[str, object], ...],
@@ -386,6 +388,8 @@ def build_project_model_package_from_normalized(
             affine_substitutions_out.append(direct.affine_substitutions)
         if period_constraints_out is not None:
             period_constraints_out.extend(builder.period_constraint_specs())
+        if scalar_constraints_out is not None:
+            scalar_constraints_out.extend(builder.scalar_constraint_specs())
         sources = remap_raw_sources(builder.model_sources(), direct, checkpoint=builder._checkpoint)
         return (
             model, unit_map, objective_unit,
@@ -398,6 +402,8 @@ def build_project_model_package_from_normalized(
         proven_fixed.update(builder.proven_fixed_values())
     if period_constraints_out is not None:
         period_constraints_out.extend(builder.period_constraint_specs())
+    if scalar_constraints_out is not None:
+        scalar_constraints_out.extend(builder.scalar_constraint_specs())
     return (
         model, unit_map, objective_unit,
         builder.financial_facts(),
@@ -535,6 +541,7 @@ class _ProjectBuilder:
         self._planning_compiled = planning_compiled
         self._period_factors: Mapping[tuple[str, str], tuple[str, list[float]]] = period_factors or {}
         self._period_constraint_specs: list[dict[str, Any]] = []
+        self._scalar_constraint_specs: list[dict[str, Any]] = []
         self.system_equations = system_equations or {}
         self._system_scopes = {f"system:{block}" for block in self.system_equations}
         self._system_reference_ids = {}
@@ -5151,20 +5158,140 @@ class _ProjectBuilder:
     def period_constraint_specs(self) -> list[dict[str, Any]]:
         return list(self._period_constraint_specs)
 
+    def scalar_constraint_specs(self) -> list[dict[str, Any]]:
+        return list(self._scalar_constraint_specs)
+
+    def _infer_scalar_constraint_unit(
+        self,
+        compiled_entry: Mapping[str, Any],
+        raw_entry: Mapping[str, Any],
+        lhs_raw: LinearExpression,
+        rhs_raw: LinearExpression,
+        dimensions: Mapping[str, Any],
+        compiled_dimension: Sequence[tuple[str, int]],
+    ) -> str:
+        """Select a lossless business unit matching a scalar_relation's dimension."""
+        explicit = compiled_entry.get("report_unit")
+        if isinstance(explicit, str) and explicit and self.units.has_unit(explicit):
+            return explicit
+
+        target_dims: dict[str, int] = dict(compiled_dimension) if compiled_dimension else {}
+        ref_candidate_units: list[str] = []
+        for expr in (lhs_raw, rhs_raw):
+            for (ident, _offset), coeff in expr.terms:
+                if coeff == 0.0:
+                    continue
+                if ident in self.plan_vars:
+                    pvar = self.plan_vars[ident]
+                    punit = pvar.get("unit") or self._bound_prop_unit(
+                        pvar["device_ref"], pvar["parameter"]
+                    )
+                    if isinstance(punit, str) and punit and self.units.has_unit(punit):
+                        if not target_dims:
+                            target_dims = dict(self.units.dims_of(punit))
+                        ref_candidate_units.append(punit)
+                elif ident in dimensions and not target_dims:
+                    target_dims = dict(dimensions[ident])
+
+        if not target_dims:
+            return "1"
+
+        expr_text = raw_entry.get("expression")
+        if isinstance(expr_text, str) and expr_text:
+            qty_re = re.compile(
+                r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*"
+                r"([A-Za-zµμ°Ω][A-Za-z0-9µμ°Ω²³/^·*\-]*)"
+            )
+            for match in qty_re.finditer(expr_text):
+                cand = match.group(1).strip()
+                if self.units.has_unit(cand) and dict(self.units.dims_of(cand)) == target_dims:
+                    return cand
+
+        for cand in ref_candidate_units:
+            if dict(self.units.dims_of(cand)) == target_dims:
+                return cand
+
+        if target_dims == {"currency": 1} and self.units.has_unit(self.finance.currency):
+            return self.finance.currency
+
+        if len(target_dims) == 1:
+            dim_key, exp = next(iter(target_dims.items()))
+            if exp == 1 and dim_key in self.units.si_unit_by_dim_key:
+                return self.units.si_unit_by_dim_key[dim_key]
+
+        return "1"
+
     def _build_planning_rows(self) -> None:
         """Consume scalar planning templates after construction rows, Option A check, and device economics."""
         self._build_construction_rows()
         self._verify_optional_construction_zero_flow()
         self._prepare_device_economics()
+        dimensions, placeholders = self._planning_symbols()
+        compiled_constraints = self._planning_compiled.get("constraints") or {}
+        raw_constraints = (self.doc.get("planning") or {}).get("constraints") or {}
         for operation in self.analysis.relations("planning_scalar"):
             spec = operation.payload
             self._source(operation.identity, "constraint")
             lowered = spec.template
             substituted = self._substitute(lowered.expression)
+            frozen_lhs = substituted.freeze()
             self.rows.append(LinearConstraint(
-                name=spec.name, expression=substituted.freeze(),
+                name=spec.name, expression=frozen_lhs,
                 sense=lowered.sense, rhs=lowered.rhs,
             ))
+            compiled_entry = compiled_constraints.get(spec.name)
+            compiled_map = compiled_entry if isinstance(compiled_entry, Mapping) else {}
+            raw_entry = raw_constraints.get(spec.name)
+            raw_map = raw_entry if isinstance(raw_entry, Mapping) else {}
+            orig_lhs_raw = lowered.expression
+            orig_rhs_raw = LinearExpression(terms=(), constant=float(lowered.rhs))
+            orig_lhs = frozen_lhs
+            orig_rhs = orig_rhs_raw
+            compiled_dim: tuple[tuple[str, int], ...] = ()
+            if compiled_map.get("ir"):
+                compiled = planning_expr_from_dict(compiled_map)
+                compiled_dim = compiled.dimension
+                if (
+                    isinstance(compiled.ir, tuple)
+                    and len(compiled.ir) == 4
+                    and compiled.ir[0] == "cmp"
+                ):
+                    _, _op, left_node, right_node = compiled.ir
+                    orig_lhs_raw = lower_planning_expression(
+                        PlanningExpression(
+                            aliases=compiled.aliases,
+                            ir=left_node,
+                            dimension=compiled.dimension,
+                        ),
+                        placeholders,
+                    )
+                    orig_rhs_raw = lower_planning_expression(
+                        PlanningExpression(
+                            aliases=compiled.aliases,
+                            ir=right_node,
+                            dimension=compiled.dimension,
+                        ),
+                        placeholders,
+                    )
+                    orig_lhs = self._substitute(orig_lhs_raw).freeze()
+                    orig_rhs = self._substitute(orig_rhs_raw).freeze()
+            unit = self._infer_scalar_constraint_unit(
+                compiled_map,
+                raw_map,
+                orig_lhs_raw,
+                orig_rhs_raw,
+                dimensions,
+                compiled_dim,
+            )
+            self._scalar_constraint_specs.append(
+                {
+                    "constraint_id": spec.name,
+                    "comparator": str(lowered.sense),
+                    "unit": unit,
+                    "lhs": orig_lhs,
+                    "rhs": orig_rhs,
+                }
+            )
 
     def _build_construction_rows(self) -> None:
         """Exact activity constraints; mandatory units need no artificial M."""

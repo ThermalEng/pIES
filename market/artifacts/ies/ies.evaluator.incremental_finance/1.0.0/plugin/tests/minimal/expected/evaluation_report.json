@@ -82,6 +82,15 @@
       },
       "value": null,
       "unit": "tCO2"
+    },
+    {
+      "id": "incremental_purchased_energy_saved_kwh",
+      "label": {
+        "zh-CN": "技改外购能源净节省量",
+        "en-US": "Net Purchased Energy Saved"
+      },
+      "value": null,
+      "unit": "kWh"
     }
   ],
   "charts": [
@@ -230,6 +239,16 @@
           null,
           "achieved / achieved",
           "-"
+        ],
+        [
+          {
+            "zh-CN": "外购能源净节省量（基 - 改）",
+            "en-US": "Net Purchased Energy Saved"
+          },
+          null,
+          null,
+          null,
+          "kWh"
         ]
       ]
     },
@@ -316,7 +335,12 @@
       "incremental_static_payback_status": "achieved",
       "incremental_dynamic_payback_status": "achieved",
       "candidate_bypassed_legacy_difference": false,
-      "baseline_bypassed_legacy_difference": false
+      "baseline_bypassed_legacy_difference": false,
+      "candidate_purchased_energy_kwh": null,
+      "baseline_purchased_energy_kwh": null,
+      "incremental_purchased_energy_saved_kwh": null,
+      "purchased_energy_state": "unavailable",
+      "purchased_energy_saved_by_carrier_kwh": {}
     }
   }
 }

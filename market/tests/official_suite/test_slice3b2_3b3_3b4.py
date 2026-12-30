@@ -130,6 +130,174 @@ def test_sensitivity_benchmark_f_pct_change_tangency_and_blocked_safety_margin(t
     assert res_blk["current_safety_margin"] is None
 
 
+def test_sensitivity_audit_target_irr_heatmap_spread_and_decrease_margin(tmp_path: Path) -> None:
+    """2.2.0 audit gap closure: target_irr_pct, IRR 2D heatmap, true peak-valley spread, adverse_direction='decrease'."""
+    mod = _load_sens_module(tmp_path)
+
+    # 1. Custom target_irr_pct=8.0% breakeven root-finding (increase direction)
+    res_irr8 = mod.solve_breakeven_scan(
+        lambda x: (16.0 - 0.02 * x, "normal", None),
+        current_quote=200.0,
+        min_value=100.0,
+        max_value=600.0,
+        step=50.0,
+        threshold_value=8.0,
+        adverse_direction="increase",
+    )
+    assert res_irr8["threshold_value"] == pytest.approx(8.0)
+    assert res_irr8["adverse_direction"] == "increase"
+    assert res_irr8["adverse_threshold"] == pytest.approx(400.0, abs=1e-2)
+    assert res_irr8["current_safety_margin"] == pytest.approx(200.0, abs=1e-2)
+
+    # 2. Subsidy adverse_direction="decrease": left-boundary safety margin
+    res_sub = mod.solve_breakeven_scan(
+        lambda x: (x - 300.0, "normal", None),
+        current_quote=500.0,
+        min_value=100.0,
+        max_value=800.0,
+        step=100.0,
+        threshold_value=0.0,
+        adverse_direction="decrease",
+    )
+    assert res_sub["adverse_direction"] == "decrease"
+    assert res_sub["adverse_threshold"] == pytest.approx(300.0, abs=1e-2)
+    assert res_sub["current_safety_margin"] == pytest.approx(200.0, abs=1e-2)
+    assert res_sub["min_passing_value_in_scan"] == pytest.approx(300.0, abs=1e-2)
+    assert res_sub["max_passing_value_in_scan"] == pytest.approx(800.0, abs=1e-2)
+
+    # 3. Subsidy adverse_direction="decrease" with left boundary hitting unevaluable interval -> null margin
+    def _left_blocked_eval(x: float) -> tuple[float | None, str | None, str | None]:
+        if 250.0 <= x <= 350.0:
+            return None, "out_of_domain", "unevaluable"
+        return x - 200.0, "normal", None
+
+    res_sub_blk = mod.solve_breakeven_scan(
+        _left_blocked_eval,
+        current_quote=500.0,
+        min_value=100.0,
+        max_value=700.0,
+        step=100.0,
+        threshold_value=0.0,
+        adverse_direction="decrease",
+    )
+    assert res_sub_blk["blocked_by_unevaluable"] is True
+    assert res_sub_blk["adverse_threshold"] is None
+    assert res_sub_blk["current_safety_margin"] is None
+
+    # 4. End-to-end plugin run: top-level target_irr_pct=8.0 + IRR 2D heatmap + breakeven reference_lines
+    sens_pkg = tmp_path / "sens_audit_pkg"
+    assemble_official_plugin(
+        OFFICIAL / "ies.evaluator.financial_sensitivity" / "1.0.0",
+        sens_pkg,
+        market_root=MARKET_ROOT,
+    )
+    min_in = OFFICIAL / "ies.evaluator.financial_sensitivity" / "1.0.0" / "plugin" / "tests" / "minimal" / "in"
+    work_in = tmp_path / "sens_audit_in"
+    work_out = tmp_path / "sens_audit_out"
+    shutil.copytree(min_in, work_in)
+    (work_in / "parameters.json").write_text(
+        json.dumps(
+            {
+                "target_irr_pct": 8.0,
+                "breakeven": {
+                    "target_mode": "irr_non_negative",
+                    "target_irr_pct": 8.0,
+                    "targets": [
+                        {
+                            "kind": "subsidy",
+                            "label": "min_subsidy_irr8",
+                            "current_value": 0.0,
+                            "min_value": -1000.0,
+                            "max_value": 5000.0,
+                            "step": 1000.0,
+                        }
+                    ],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    run_plugin(manifest_path=sens_pkg / "plugin.yaml", work_in=work_in, work_out=work_out)
+    doc = json.loads((work_out / "evaluation_report.json").read_text(encoding="utf-8"))
+    validate_evaluation_report_doc(doc, expected_evaluator="ies.evaluator.financial_sensitivity@1.0.0")
+
+    charts_by_id = {c["id"]: c for c in doc["charts"]}
+    assert "heatmap_energy_price_x_capex_npv" in charts_by_id
+    assert "heatmap_energy_price_x_capex_irr" in charts_by_id
+    irr_hm = charts_by_id["heatmap_energy_price_x_capex_irr"]
+    assert irr_hm["chart_type"] == "heatmap"
+    assert irr_hm["baseline_point"] is not None
+    assert "8%" in irr_hm["title"]["zh-CN"]
+    assert doc["extensions"]["ies.financial_sensitivity"]["target_irr_pct"] == pytest.approx(8.0)
+
+    be_chart = charts_by_id["breakeven_0"]
+    assert be_chart["reference_lines"][0]["value"] == pytest.approx(8.0)
+    be_ext = doc["extensions"]["ies.financial_sensitivity"]["breakeven"][0]
+    assert be_ext["adverse_direction"] == "decrease"
+    assert be_ext["target_irr_pct"] == pytest.approx(8.0)
+
+    # 5. True peak-valley spread perturbation: mean-anchored (flat load unchanged, asymmetric load changes)
+    from ies_official_compute.forward_evaluator import ForwardFinanceBase
+
+    req = json.loads((min_in / "request.json").read_text(encoding="utf-8"))
+    sol = json.loads((min_in / "solution.json").read_text(encoding="utf-8"))
+    # Construct a minimal 2-step TOU electricity tariff [0.2, 1.0] CNY/kWh (mean=0.6, spread=0.8)
+    art = json.loads(req["artifact"]["canonical_text"])
+    n_steps = len(next(iter(sol["series"].values()))["values"])
+    tou_prices = [0.2 if i % 2 == 0 else 1.0 for i in range(n_steps)]
+    # Pick first existing device with an energy_tariff, or attach one to grid
+    target_dev_id = None
+    target_iface_id = None
+    for did, dnode in art["devices"].items():
+        if dnode.get("asset_origin") == "existing":
+            tariffs = (dnode.get("economics") or {}).get("energy_tariffs") or {}
+            if tariffs:
+                target_dev_id = did
+                target_iface_id = next(iter(tariffs))
+                break
+    assert target_dev_id is not None and target_iface_id is not None
+    tariff_entry = art["devices"][target_dev_id]["economics"]["energy_tariffs"][target_iface_id]
+    tariff_dir = str(tariff_entry.get("direction") or "purchase")
+    tariff_entry["pricing"] = {"kind": "time_series"}
+    req["artifact"]["canonical_text"] = json.dumps(art)
+    req.setdefault("series_manifest", {}).setdefault("prices", []).append(
+        {
+            "price_id": f"{target_dev_id}__{target_iface_id}",
+            "unit": "CNY/kWh",
+            "values": tou_prices,
+        }
+    )
+    if "CNY/kWh" not in req.get("unit_conversions", {}):
+        req.setdefault("unit_conversions", {})["CNY/kWh"] = {
+            "scale": 1.0 / 3_600_000.0,
+            "offset": 0.0,
+        }
+    # Flat load across all steps -> mean-anchored spread scaling leaves energy cost invariant!
+    series_key = next(
+        k
+        for k, v in sol["series"].items()
+        if v.get("instance_id") == target_dev_id and v.get("variable_id") == target_iface_id
+    )
+    sol_flat = json.loads(json.dumps(sol))
+    sol_flat["series"][series_key]["values"] = [100.0] * n_steps
+    base_flat = ForwardFinanceBase.from_stage_input(sol_flat, req, work_in=tmp_path)
+    assert base_flat.baseline_peak_valley_spread_cny_per_kwh() == pytest.approx(0.8, rel=1e-4)
+    ev_flat_1 = base_flat.evaluate_scenario(tou_spread_scale=1.0)
+    ev_flat_15 = base_flat.evaluate_scenario(tou_spread_scale=1.5)
+    assert float(ev_flat_15.npv) == pytest.approx(float(ev_flat_1.npv), rel=1e-9, abs=1e-6)
+
+    # Peak-heavy asymmetric flow -> widening spread strictly changes NPV in the direction of tariff_dir
+    sol_asym = json.loads(json.dumps(sol))
+    sol_asym["series"][series_key]["values"] = [10.0 if i % 2 == 0 else 190.0 for i in range(n_steps)]
+    base_asym = ForwardFinanceBase.from_stage_input(sol_asym, req, work_in=tmp_path)
+    ev_asym_1 = base_asym.evaluate_scenario(tou_spread_scale=1.0)
+    ev_asym_15 = base_asym.evaluate_scenario(tou_spread_scale=1.5)
+    if tariff_dir == "sale":
+        assert float(ev_asym_15.npv) > float(ev_asym_1.npv)
+    else:
+        assert float(ev_asym_15.npv) < float(ev_asym_1.npv)
+
+
 # ---------------------------------------------------------------------------
 # 2. Slice 3B.3: Lock-Build (`excluded` mode) preserves devices & references
 # ---------------------------------------------------------------------------

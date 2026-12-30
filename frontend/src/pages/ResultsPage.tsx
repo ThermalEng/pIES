@@ -33,9 +33,14 @@ import {
   TR,
 } from '../components/ui'
 import type { BadgeVariant, IconName, TabItem } from '../components/ui'
-import { getPlanningConfig, getStageCatalog, type PlanningConfigBody, type StageCatalogEntryDto } from '../features/config'
+import { getStageCatalog, type StageCatalogEntryDto } from '../features/config'
 import { listDatasets, listVersions as listDatasetVersions } from '../features/datasets'
 import { applyScheme, listVersions } from '../features/project-versions'
+import {
+  getResultWithExtensions,
+  type SolutionConstructionUnit,
+  type SourcePlanningVariable,
+} from '../features/results/api'
 import {
   buildCashflowChartData,
   buildResultSearchParams,
@@ -46,7 +51,6 @@ import {
   FinancialAbsenceAlert,
   FinancialTabView,
   formatEvaluatorDetail,
-  getResult,
   HostEvidenceAndPostSolvePanel,
   isEvaluatorTab,
   parseResultNavigation,
@@ -210,6 +214,9 @@ export default function ResultsPage() {
   }, [])
 
   const [planSolution, setPlanSolution] = useState<PlanningSolution | null>(null)
+  const [solutionExtensions, setSolutionExtensions] = useState<Record<string, unknown> | null>(null)
+  const [sourcePlanningVars, setSourcePlanningVars] = useState<Record<string, SourcePlanningVariable> | null>(null)
+  const [solutionConstructionUnits, setSolutionConstructionUnits] = useState<SolutionConstructionUnit[] | null>(null)
   const [snapRefs, setSnapRefs] = useState<SnapshotRefs | null>(null)
   const [snapSources, setSnapSources] = useState<{
     projectVersion: string
@@ -224,7 +231,6 @@ export default function ResultsPage() {
   const [schemeOk, setSchemeOk] = useState<string | null>(null)
   const [schemeRefreshError, setSchemeRefreshError] = useState<string | null>(null)
   const [lockBuildAndBounds, setLockBuildAndBounds] = useState(false)
-  const [planningCfg, setPlanningCfg] = useState<PlanningConfigBody | null>(null)
   const [evaluatorCatalog, setEvaluatorCatalog] = useState<StageCatalogEntryDto[]>([])
   const [evaluatorCatalogError, setEvaluatorCatalogError] = useState<string | null>(null)
   const schemeFlight = useRef(0)
@@ -269,23 +275,6 @@ export default function ResultsPage() {
     [evaluatorCatalog, locale],
   )
 
-  useEffect(() => {
-    if (!projectId) {
-      setPlanningCfg(null)
-      return
-    }
-    let cancelled = false
-    getPlanningConfig(projectId)
-      .then((res) => {
-        if (!cancelled) setPlanningCfg(res.planning_config)
-      })
-      .catch(() => {
-        if (!cancelled) setPlanningCfg(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [projectId])
   const selectedPkgRef = useRef<number | null>(null)
   selectedPkgRef.current = selectedPkgId
   const hourlySeq = useRef(0)
@@ -384,6 +373,9 @@ export default function ResultsPage() {
       setResultReadyPkgId(null)
       clearResultErrorFor(null)
       setPlanSolution(null)
+      setSolutionExtensions(null)
+      setSourcePlanningVars(null)
+      setSolutionConstructionUnits(null)
       setSolverSummary(null)
       setSnapRefs(null)
       setSnapSources(null)
@@ -406,6 +398,9 @@ export default function ResultsPage() {
     setResultReadyPkgId(null)
     clearResultErrorFor(pickedTaskId === 0 ? null : pickedTaskId)
     setPlanSolution(null)
+    setSolutionExtensions(null)
+    setSourcePlanningVars(null)
+    setSolutionConstructionUnits(null)
     setSolverSummary(null)
     setSnapRefs(null)
     setSnapSources(null)
@@ -419,7 +414,12 @@ export default function ResultsPage() {
     const load = async () => {
       const taskId = pickedTaskId
       try {
-        const res = await getResult(projectId, taskId, controller.signal)
+        const {
+          result: res,
+          solutionExtensions: ext,
+          sourcePlanningVariables: srcVars,
+          solutionConstructionUnits: solUnits,
+        } = await getResultWithExtensions(projectId, taskId, controller.signal)
         if (cancelled) return
         setMetrics(res.metrics)
         setFinEval(res.financial)
@@ -428,6 +428,9 @@ export default function ResultsPage() {
         setEvaluationReports(res.evaluationReports)
         setNoEvidence(res.evidence_status === 'no_evidence')
         setPlanSolution(res.planningSolution)
+        setSolutionExtensions(ext)
+        setSourcePlanningVars(srcVars)
+        setSolutionConstructionUnits(solUnits)
         setSolverSummary(res.solverSummary)
         setSnapRefs(res.snapshotRefs)
         setHourlyRefs(res.hourlyRefs)
@@ -441,6 +444,9 @@ export default function ResultsPage() {
           setEvaluatorResults([])
           setEvaluationReports([])
           setPlanSolution(null)
+          setSolutionExtensions(null)
+          setSourcePlanningVars(null)
+          setSolutionConstructionUnits(null)
           setSolverSummary(null)
           setSnapRefs(null)
           setHourlyRefs(undefined)
@@ -1261,6 +1267,143 @@ export default function ResultsPage() {
                 ) : null}
 
                 {!resultError ? (
+                  (() => {
+                    type SharedConstraintRow = {
+                      key: string
+                      constraintId: string
+                      scopeLabel: string
+                      lhs: number | null
+                      sense: string
+                      rhs: number | null
+                      slack: number | null
+                      unit: string
+                      binding: boolean
+                    }
+                    const rows: SharedConstraintRow[] = []
+                    const senseSym = (s: unknown): string => {
+                      if (s === 'le' || s === '<=') return '≤'
+                      if (s === 'ge' || s === '>=') return '≥'
+                      if (s === 'eq' || s === '==' || s === '=') return '='
+                      return typeof s === 'string' ? s : '—'
+                    }
+                    const numOrNull = (v: unknown): number | null =>
+                      typeof v === 'number' && Number.isFinite(v) ? v : null
+
+                    const scalarExt = solutionExtensions?.['ies.scalar_constraints']
+                    if (scalarExt && typeof scalarExt === 'object') {
+                      const rawScalar = (scalarExt as Record<string, unknown>).constraints ?? scalarExt
+                      const scalarEntries: unknown[] = Array.isArray(rawScalar)
+                        ? rawScalar
+                        : rawScalar && typeof rawScalar === 'object'
+                          ? Object.values(rawScalar as Record<string, unknown>)
+                          : []
+                      scalarEntries.forEach((raw, idx) => {
+                        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+                        const item = raw as Record<string, unknown>
+                        const cid = typeof item.constraint_id === 'string' ? item.constraint_id : `scalar_${idx}`
+                        rows.push({
+                          key: `scalar:${cid}:${idx}`,
+                          constraintId: cid,
+                          scopeLabel: t('ies.result.shared_constraints_scope_scalar'),
+                          lhs: numOrNull(item.lhs_value),
+                          sense: senseSym(item.comparator ?? item.sense),
+                          rhs: numOrNull(item.rhs_value),
+                          slack: numOrNull(item.slack),
+                          unit: typeof item.unit === 'string' ? item.unit : '',
+                          binding: item.binding === true,
+                        })
+                      })
+                    }
+
+                    const periodExt = solutionExtensions?.['ies.period_constraints']
+                    if (periodExt && typeof periodExt === 'object') {
+                      const rawConstraints = (periodExt as Record<string, unknown>).constraints
+                      const constraintEntries: unknown[] = Array.isArray(rawConstraints)
+                        ? rawConstraints
+                        : rawConstraints && typeof rawConstraints === 'object'
+                          ? Object.values(rawConstraints as Record<string, unknown>)
+                          : []
+                      constraintEntries.forEach((raw, cIdx) => {
+                        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+                        const c = raw as Record<string, unknown>
+                        const cid = typeof c.constraint_id === 'string' ? c.constraint_id : `period_${cIdx}`
+                        const scope = typeof c.scope === 'string' ? c.scope : ''
+                        const sense = senseSym(c.sense ?? c.comparator)
+                        const unit = typeof c.unit === 'string' ? c.unit : ''
+                        const periods = Array.isArray(c.periods) ? c.periods : []
+                        periods.forEach((pRaw, pIdx) => {
+                          if (!pRaw || typeof pRaw !== 'object' || Array.isArray(pRaw)) return
+                          const p = pRaw as Record<string, unknown>
+                          const periodNo = p.period
+                          const stepRange =
+                            typeof p.start_step === 'number' && typeof p.end_step === 'number'
+                              ? ` [${p.start_step}..${p.end_step}]`
+                              : ''
+                          const scopeLabel = `${scope}${periodNo !== null && periodNo !== undefined ? ` #${periodNo}` : ''}${stepRange}`
+                          rows.push({
+                            key: `period:${cid}:${periodNo ?? pIdx}`,
+                            constraintId: cid,
+                            scopeLabel,
+                            lhs: numOrNull(p.lhs_value),
+                            sense,
+                            rhs: numOrNull(p.rhs_value),
+                            slack: numOrNull(p.slack),
+                            unit,
+                            binding: p.binding === true,
+                          })
+                        })
+                      })
+                    }
+
+                    if (rows.length === 0) return null
+                    return (
+                      <Card title={t('ies.result.shared_constraints_title')} className="ies-section">
+                        <div className="ies-table-wrap" data-testid="shared-constraints-table">
+                          <Table>
+                            <THead>
+                              <TR>
+                                <TH>{t('ies.result.shared_constraints_id')}</TH>
+                                <TH>{t('ies.result.shared_constraints_scope')}</TH>
+                                <TH style={{ textAlign: 'right' }}>{t('ies.result.shared_constraints_lhs')}</TH>
+                                <TH>{t('ies.result.shared_constraints_sense')}</TH>
+                                <TH style={{ textAlign: 'right' }}>{t('ies.result.shared_constraints_rhs')}</TH>
+                                <TH style={{ textAlign: 'right' }}>{t('ies.result.shared_constraints_slack')}</TH>
+                                <TH>{t('ies.result.shared_constraints_status')}</TH>
+                              </TR>
+                            </THead>
+                            <TBody>
+                              {rows.map((row) => (
+                                <TR key={row.key}>
+                                  <TD className="ies-mono">{row.constraintId}</TD>
+                                  <TD className="ies-mono">{row.scopeLabel}</TD>
+                                  <TD className="ies-num">
+                                    {row.lhs !== null ? `${formatNumber(row.lhs, { digits: 4 })} ${row.unit}`.trim() : '—'}
+                                  </TD>
+                                  <TD className="ies-mono">{row.sense}</TD>
+                                  <TD className="ies-num">
+                                    {row.rhs !== null ? `${formatNumber(row.rhs, { digits: 4 })} ${row.unit}`.trim() : '—'}
+                                  </TD>
+                                  <TD className="ies-num">
+                                    {row.slack !== null ? `${formatNumber(row.slack, { digits: 4 })} ${row.unit}`.trim() : '—'}
+                                  </TD>
+                                  <TD>
+                                    {row.binding ? (
+                                      <Badge size="sm" variant="warning" label={t('ies.result.shared_constraints_binding')} />
+                                    ) : (
+                                      <Badge size="sm" variant="neutral" label={t('ies.result.shared_constraints_slack_ok')} />
+                                    )}
+                                  </TD>
+                                </TR>
+                              ))}
+                            </TBody>
+                          </Table>
+                        </div>
+                      </Card>
+                    )
+                  })()
+                ) : null}
+
+                {!resultError ? (
                   <Card
                     title={t('ies.result.plan_solution_title')}
                     className="ies-section"
@@ -1287,12 +1430,12 @@ export default function ResultsPage() {
                           </THead>
                           <TBody>
                             {planSolution.params.map((p) => {
-                              const varCfg = planningCfg?.variables?.[p.variable]
+                              const varCfg = sourcePlanningVars?.[p.variable]
                               const rawLo = varCfg?.lower_bound
                               const rawHi = varCfg?.upper_bound
                               const lo = rawLo !== null && rawLo !== undefined && rawLo !== '' ? Number(rawLo) : null
                               const hi = rawHi !== null && rawHi !== undefined && rawHi !== '' ? Number(rawHi) : null
-                              const unitMatch = (Array.isArray(finEval?.construction_units) ? finEval.construction_units : []).find(
+                              const unitMatch = (Array.isArray(solutionConstructionUnits) ? solutionConstructionUnits : []).find(
                                 (u) => Array.isArray(u?.scales) && u.scales.some((s) => s?.planning_variable_id === p.variable),
                               )
                               const isOptionalUnit = unitMatch?.mode === 'optional'
@@ -1480,6 +1623,100 @@ export default function ResultsPage() {
                 </span>
               </span>
             </label>
+            {lockBuildAndBounds ? (
+              <div
+                className="ies-subblock"
+                style={{ marginBottom: 'var(--ies-space-3)' }}
+                data-testid="apply-scheme-lock-preview"
+              >
+                <p style={{ fontWeight: 600, marginBottom: 'var(--ies-space-2)' }}>
+                  {t('ies.result.apply_scheme_lock_preview_title')}
+                </p>
+                <p className="ies-text-note" style={{ marginBottom: 'var(--ies-space-1)' }}>
+                  {t('ies.result.apply_scheme_lock_preview_vars')}
+                </p>
+                <div className="ies-table-wrap" style={{ marginBottom: 'var(--ies-space-2)' }}>
+                  <table className="ies-metric-table" aria-label={t('ies.result.apply_scheme_lock_preview_vars')}>
+                    <thead>
+                      <tr>
+                        <th>{t('ies.result.apply_scheme_lock_col_id')}</th>
+                        <th>{t('ies.result.apply_scheme_lock_col_before')}</th>
+                        <th>{t('ies.result.apply_scheme_lock_col_after')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {planSolution.params.map((p) => {
+                        const varCfg = sourcePlanningVars?.[p.variable]
+                        const loStr = varCfg?.lower_bound !== null && varCfg?.lower_bound !== undefined && varCfg?.lower_bound !== '' ? String(varCfg.lower_bound) : '—'
+                        const hiStr = varCfg?.upper_bound !== null && varCfg?.upper_bound !== undefined && varCfg?.upper_bound !== '' ? String(varCfg.upper_bound) : '—'
+                        const unitMatch = (Array.isArray(solutionConstructionUnits) ? solutionConstructionUnits : []).find(
+                          (u) => Array.isArray(u?.scales) && u.scales.some((s) => s?.planning_variable_id === p.variable),
+                        )
+                        const isUnbuiltOptional = unitMatch?.mode === 'optional' && !unitMatch.built
+                        const lockedVal = isUnbuiltOptional ? 0 : p.value
+                        const lockedFmt = formatNumber(lockedVal, { digits: 4 })
+                        return (
+                          <tr key={p.variable}>
+                            <td className="ies-mono">{p.variable}</td>
+                            <td className="ies-mono">{`${loStr} ~ ${hiStr} ${p.unit}`.trim()}</td>
+                            <td className="ies-mono">
+                              {`${lockedFmt} ~ ${lockedFmt} ${p.unit}`.trim()}
+                              {isUnbuiltOptional ? (
+                                <>
+                                  {' '}
+                                  <Badge size="sm" variant="warning" label={t('ies.result.apply_scheme_lock_unbuilt_zero')} />
+                                </>
+                              ) : null}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {(() => {
+                  const optionalUnits = (Array.isArray(solutionConstructionUnits) ? solutionConstructionUnits : []).filter(
+                    (u): u is NonNullable<typeof u> =>
+                      u !== null && typeof u === 'object' && !Array.isArray(u) && u.mode === 'optional',
+                  )
+                  if (optionalUnits.length === 0) return null
+                  return (
+                    <>
+                      <p className="ies-text-note" style={{ marginBottom: 'var(--ies-space-1)' }}>
+                        {t('ies.result.apply_scheme_lock_preview_units')}
+                      </p>
+                      <div className="ies-table-wrap" style={{ marginBottom: 'var(--ies-space-2)' }}>
+                        <table className="ies-metric-table" aria-label={t('ies.result.apply_scheme_lock_preview_units')}>
+                          <thead>
+                            <tr>
+                              <th>{t('ies.result.apply_scheme_lock_col_id')}</th>
+                              <th>{t('ies.result.apply_scheme_lock_col_before')}</th>
+                              <th>{t('ies.result.apply_scheme_lock_col_after')}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {optionalUnits.map((unit, idx) => (
+                              <tr key={unit.unit_id ?? idx}>
+                                <td className="ies-mono">{unit.unit_id ?? '—'}</td>
+                                <td className="ies-mono">optional</td>
+                                <td className="ies-mono">
+                                  {unit.built ? (
+                                    <Badge size="sm" variant="success" label="mandatory (z=1)" />
+                                  ) : (
+                                    <Badge size="sm" variant="neutral" label="excluded (z=0)" />
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )
+                })()}
+                <p className="ies-text-note">{t('ies.result.apply_scheme_lock_preserve_note')}</p>
+              </div>
+            ) : null}
             <Alert variant="warning" title={t('ies.result.apply_scheme_impact_title')}>
               {t('ies.result.apply_scheme_impact', {
                 version: snapSources?.projectVersion ?? `id:${planSolution.refs.project_version_id}`,

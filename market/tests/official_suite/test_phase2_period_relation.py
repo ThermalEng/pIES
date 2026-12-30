@@ -13,7 +13,10 @@ import pytest
 from _plugin_testkit import run_plugin
 from iesplan.application.tasks.submissions import _check_period_constraint_capability
 from iesplan.assembly.rules.period import check_period_relations
-from iesplan.computation.result_adapters.adapter import _evaluate_period_constraints
+from iesplan.computation.result_adapters.adapter import (
+    _evaluate_period_constraints,
+    _evaluate_scalar_constraints,
+)
 from iesplan.computation.stage_inputs import _compile_planning_block, resolve_unit_spec
 from iesplan.modeling import contribution_from_dict
 from iesplan.tasks import InvalidRequestError
@@ -404,3 +407,84 @@ def test_milp_period_relation_zero_new_columns_and_result_adapter_restoration(
     assert ann_bind["rhs_value"] == pytest.approx(5000.0)
     assert ann_bind["slack"] == pytest.approx(0.0, abs=1e-9)
     assert ann_bind["binding"] is True
+
+
+def test_milp_scalar_relation_zero_slack_binding_restoration(tmp_path: Path) -> None:
+    """Compile scalar_relation -> extensions['ies.scalar_constraints'] -> ResultAdapter binding restoration."""
+    pkg_dir = tmp_path / "milp_scalar_pkg"
+    assemble_official_plugin(GEN_MILP_DIR, pkg_dir, market_root=MARKET_ROOT)
+
+    work_in = tmp_path / "scalar_in"
+    work_out = tmp_path / "scalar_out"
+    shutil.copytree(_minimal_milp_dir(), work_in)
+    req_path = work_in / "request.json"
+    req = json.loads(req_path.read_text(encoding="utf-8"))
+    doc = json.loads(req["artifact"]["canonical_text"])
+    doc["planning"]["constraints"]["cap_v_limit"] = {
+        "type": "scalar_relation",
+        "enabled": True,
+        "expression": "cap_v <= 8 kW",
+    }
+    req["artifact"]["canonical_text"] = json.dumps(doc)
+    models = {inst: contribution_from_dict(m) for inst, m in req["device_models"].items()}
+    finance_stub = SimpleNamespace(currency=req["finance"]["currency"])
+    eval_stub = SimpleNamespace(
+        construction_period=req["time_axis"]["construction_period"],
+        operation_years=req["time_axis"]["operation_years"],
+        evaluation_years=req["time_axis"]["evaluation_years"],
+        comparison=SimpleNamespace(mode="standalone", baseline=None),
+    )
+    compiled_planning, extra_units = _compile_planning_block(
+        doc=doc,
+        models=models,
+        finance=finance_stub,
+        evaluation=eval_stub,
+        system_equations=doc.get("system_equations"),
+    )
+    for u in extra_units:
+        if u not in req["unit_conversions"]:
+            req["unit_conversions"][u] = resolve_unit_spec(u)
+    req["planning_compiled"] = compiled_planning
+    req_path.write_text(json.dumps(req), encoding="utf-8")
+
+    run_plugin(manifest_path=pkg_dir / "plugin.yaml", work_in=work_in, work_out=work_out)
+    vmap_params = json.loads(
+        (work_out / "bundle" / "input" / "parameters.json").read_text(encoding="utf-8")
+    )
+    scalar_ext = vmap_params["extensions"]["ies.scalar_constraints"]
+    by_id = {c["constraint_id"]: c for c in scalar_ext["constraints"]}
+    assert "cap_v_limit" in by_id
+    spec = by_id["cap_v_limit"]
+    assert spec["comparator"] == "le"
+    assert spec["lhs_constant"] == pytest.approx(0.0)
+    assert spec["rhs_constant"] > 0.0
+    assert spec["lhs_terms"]
+
+    col0, coeff0 = spec["lhs_terms"][0]
+    rhs_const = float(spec["rhs_constant"])
+
+    # Non-binding at 50% of RHS
+    half_primals = array("d", [0.0] * vmap_params["column_count"])
+    half_primals[int(col0)] = 0.5 * rhs_const / float(coeff0)
+    res_half = _evaluate_scalar_constraints(
+        scalar_ext, half_primals, expected_columns=vmap_params["column_count"]
+    )
+    entry_half = res_half["constraints"]["cap_v_limit"]
+    assert entry_half["unit"] == "kW"
+    assert entry_half["lhs_value"] == pytest.approx(4.0)
+    assert entry_half["rhs_value"] == pytest.approx(8.0)
+    assert entry_half["slack"] == pytest.approx(4.0)
+    assert entry_half["binding"] is False
+
+    # Binding at exact RHS (zero slack)
+    bind_primals = array("d", [0.0] * vmap_params["column_count"])
+    bind_primals[int(col0)] = rhs_const / float(coeff0)
+    res_bind = _evaluate_scalar_constraints(
+        scalar_ext, bind_primals, expected_columns=vmap_params["column_count"]
+    )
+    entry_bind = res_bind["constraints"]["cap_v_limit"]
+    assert entry_bind["unit"] == "kW"
+    assert entry_bind["lhs_value"] == pytest.approx(8.0)
+    assert entry_bind["rhs_value"] == pytest.approx(8.0)
+    assert entry_bind["slack"] == pytest.approx(0.0, abs=1e-9)
+    assert entry_bind["binding"] is True

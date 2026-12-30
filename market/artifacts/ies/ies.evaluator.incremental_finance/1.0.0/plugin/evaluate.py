@@ -164,6 +164,158 @@ def _payback(cashflows: list[float], *, discount_rate: float | None = None) -> t
     return None, "not_recovered"
 
 
+_ENERGY_TO_KWH: dict[str, float] = {
+    "kWh": 1.0,
+    "kwh": 1.0,
+    "MWh": 1000.0,
+    "mwh": 1000.0,
+    "Wh": 1e-3,
+    "wh": 1e-3,
+    "J": 1.0 / 3_600_000.0,
+    "MJ": 1.0 / 3.6,
+    "GJ": 1000.0 / 3.6,
+}
+
+_POWER_TO_KW: dict[str, float] = {
+    "kW": 1.0,
+    "kw": 1.0,
+    "MW": 1000.0,
+    "mw": 1000.0,
+    "W": 1e-3,
+    "w": 1e-3,
+}
+
+
+def _series_to_kwh(values: Any, unit: str, step_hours: float) -> float | None:
+    if not isinstance(values, list) or not values:
+        return None
+    total = 0.0
+    for item in values:
+        if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item):
+            return None
+        total += float(item)
+    if unit in _ENERGY_TO_KWH:
+        return total * _ENERGY_TO_KWH[unit]
+    if unit in _POWER_TO_KW:
+        return total * _POWER_TO_KW[unit] * step_hours
+    return None
+
+
+def _extract_purchased_energy_kwh(
+    slot_dir: Path,
+    fin_eval: Mapping[str, Any],
+) -> tuple[float | None, dict[str, float]]:
+    """Extract total external purchased energy (kWh) and optional per-carrier breakdown."""
+    by_carrier: dict[str, float] = {}
+    raw_by_carrier = fin_eval.get("purchased_energy_by_carrier_kwh")
+    if isinstance(raw_by_carrier, Mapping):
+        carrier_valid = True
+        for carrier, raw_val in sorted(raw_by_carrier.items()):
+            if (
+                isinstance(raw_val, (int, float))
+                and not isinstance(raw_val, bool)
+                and math.isfinite(raw_val)
+            ):
+                by_carrier[str(carrier)] = float(raw_val)
+            else:
+                carrier_valid = False
+                break
+        if not carrier_valid:
+            by_carrier = {}
+
+    for key in ("purchased_energy_kwh", "total_purchased_energy_kwh"):
+        raw_total = fin_eval.get(key)
+        if (
+            isinstance(raw_total, (int, float))
+            and not isinstance(raw_total, bool)
+            and math.isfinite(raw_total)
+        ):
+            return float(raw_total), by_carrier
+    if by_carrier:
+        return sum(by_carrier.values()), by_carrier
+
+    sol_path = slot_dir / "solution.json"
+    if sol_path.is_file():
+        sol = _read_json(sol_path)
+        req_path = slot_dir / "request.json"
+        req = _read_json(req_path) if req_path.is_file() else {}
+        time_axis = req.get("time_axis") if isinstance(req.get("time_axis"), Mapping) else {}
+        step_s = time_axis.get("step_s")
+        step_hours = (
+            float(step_s) / 3600.0
+            if isinstance(step_s, (int, float)) and not isinstance(step_s, bool) and step_s > 0
+            else 1.0
+        )
+        artifact = req.get("artifact") if isinstance(req.get("artifact"), Mapping) else {}
+        devices_raw = artifact.get("devices")
+        if not isinstance(devices_raw, Mapping) and isinstance(artifact.get("canonical_text"), str):
+            try:
+                parsed_doc = json.loads(artifact["canonical_text"])
+            except ValueError:
+                parsed_doc = {}
+            if isinstance(parsed_doc, Mapping):
+                devices_raw = parsed_doc.get("devices")
+        devices = devices_raw if isinstance(devices_raw, Mapping) else {}
+        models = req.get("device_models") if isinstance(req.get("device_models"), Mapping) else {}
+        raw_series = sol.get("series") if isinstance(sol.get("series"), Mapping) else {}
+
+        indexed_series: dict[tuple[str, str], Mapping[str, Any]] = {}
+        for sid, entry in raw_series.items():
+            if not isinstance(entry, Mapping):
+                continue
+            inst_id = str(entry.get("instance_id") or (sid.split(".", 1)[0] if "." in sid else ""))
+            var_id = str(entry.get("variable_id") or (sid.split(".", 1)[1] if "." in sid else sid))
+            indexed_series[(inst_id, var_id)] = entry
+
+        found_any = False
+        for inst_id, dev in sorted(devices.items()):
+            if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
+                continue
+            econ = dev.get("economics")
+            tariffs = econ.get("energy_tariffs") if isinstance(econ, Mapping) else None
+            if not isinstance(tariffs, Mapping):
+                continue
+            model = models.get(inst_id) if isinstance(models.get(inst_id), Mapping) else {}
+            model_ifaces = model.get("interfaces") if isinstance(model.get("interfaces"), Mapping) else {}
+            dev_ifaces = dev.get("interfaces") if isinstance(dev.get("interfaces"), Mapping) else {}
+            for iface_id, t_entry in sorted(tariffs.items()):
+                if not isinstance(t_entry, Mapping) or t_entry.get("direction") != "purchase":
+                    continue
+                s_entry = indexed_series.get((inst_id, iface_id))
+                if s_entry is None:
+                    return None, {}
+                unit = str(s_entry.get("unit") or "")
+                kwh = _series_to_kwh(s_entry.get("values"), unit, step_hours)
+                if kwh is None:
+                    return None, {}
+                carrier = "unknown"
+                m_if = model_ifaces.get(iface_id)
+                d_if = dev_ifaces.get(iface_id)
+                if isinstance(m_if, Mapping) and m_if.get("carrier"):
+                    carrier = str(m_if["carrier"])
+                elif isinstance(d_if, Mapping) and d_if.get("carrier"):
+                    carrier = str(d_if["carrier"])
+                by_carrier[carrier] = by_carrier.get(carrier, 0.0) + kwh
+                found_any = True
+        if found_any:
+            return sum(by_carrier.values()), by_carrier
+
+    reports_path = slot_dir / "tier1" / "evaluation_reports.json"
+    if reports_path.is_file():
+        reports = _read_json(reports_path)
+        if isinstance(reports, list):
+            for rep in reports:
+                if not isinstance(rep, Mapping):
+                    continue
+                for metric in rep.get("metrics") or ():
+                    if isinstance(metric, Mapping) and metric.get("id") == "total_purchased_energy_kwh":
+                        val = metric.get("value")
+                        if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+                            return float(val), by_carrier
+
+    return None, {}
+
+
 def _extract_co2_tonnes(slot_dir: Path) -> float | None:
     reports_path = slot_dir / "tier1" / "evaluation_reports.json"
     if not reports_path.is_file():
@@ -254,6 +406,33 @@ def main() -> None:
         else None
     )
 
+    cand_energy_kwh, cand_energy_by_carrier = _extract_purchased_energy_kwh(cand_dir, cand_fin)
+    base_energy_kwh, base_energy_by_carrier = _extract_purchased_energy_kwh(base_dir, base_fin)
+    has_both_totals = cand_energy_kwh is not None and base_energy_kwh is not None
+    has_both_carrier_breakdowns = bool(cand_energy_by_carrier) and bool(base_energy_by_carrier)
+    if not has_both_totals:
+        purchased_energy_state = "unavailable"
+    elif has_both_carrier_breakdowns:
+        purchased_energy_state = "complete_by_carrier"
+    else:
+        purchased_energy_state = "total_only"
+    inc_energy_saved_kwh = (
+        round(base_energy_kwh - cand_energy_kwh, 6)
+        if has_both_totals
+        else None
+    )
+    saved_by_carrier_kwh: dict[str, float | None] = {}
+    all_carriers: list[str] = []
+    if has_both_carrier_breakdowns:
+        all_carriers = sorted(set(cand_energy_by_carrier) | set(base_energy_by_carrier))
+        for c in all_carriers:
+            c_val = cand_energy_by_carrier.get(c)
+            b_val = base_energy_by_carrier.get(c)
+            if c_val is not None and b_val is not None:
+                saved_by_carrier_kwh[c] = round(b_val - c_val, 6)
+            else:
+                saved_by_carrier_kwh[c] = None
+
     legacy_disclosure_zh = ""
     legacy_disclosure_en = ""
     if cand_bypassed_diff or base_bypassed_diff:
@@ -275,6 +454,151 @@ def main() -> None:
 
     irr_pct = round(inc_irr * 100.0, 4) if inc_irr is not None else None
 
+    energy_note_zh = (
+        f"，外购能源净节省 = {inc_energy_saved_kwh:,.2f} kWh"
+        if inc_energy_saved_kwh is not None
+        else ""
+    )
+    energy_note_en = (
+        f", net purchased energy saved = {inc_energy_saved_kwh:,.2f} kWh"
+        if inc_energy_saved_kwh is not None
+        else ""
+    )
+
+    tables: list[dict[str, Any]] = [
+        {
+            "id": "incremental_summary_table",
+            "title": {
+                "zh-CN": "有无对比核心指标汇总",
+                "en-US": "With-vs-Without Financial Summary",
+            },
+            "columns": [
+                {"id": "item", "label": {"zh-CN": "指标", "en-US": "Indicator"}},
+                {"id": "candidate", "label": {"zh-CN": cand_label, "en-US": cand_label}},
+                {"id": "baseline", "label": {"zh-CN": base_label, "en-US": base_label}},
+                {"id": "incremental", "label": {"zh-CN": "增量（改 - 基）", "en-US": "Incremental"}},
+                {"id": "unit", "label": {"zh-CN": "单位", "en-US": "Unit"}},
+            ],
+            "rows": [
+                [
+                    {"zh-CN": "建设总投资（CAPEX）", "en-US": "Construction Total (CAPEX)"},
+                    round(cand_capex, 4),
+                    round(base_capex, 4),
+                    round(inc_capex, 4),
+                    cand_currency,
+                ],
+                [
+                    {"zh-CN": "税后净现值（NPV）", "en-US": "After-Tax NPV"},
+                    round(cand_npv, 4),
+                    round(base_npv, 4),
+                    round(inc_npv, 4),
+                    cand_currency,
+                ],
+                [
+                    {"zh-CN": "增量内部收益率（ΔIRR）", "en-US": "Incremental IRR"},
+                    None,
+                    None,
+                    irr_pct,
+                    "%",
+                ],
+                [
+                    {"zh-CN": "增量 IRR 状态", "en-US": "Incremental IRR Status"},
+                    None,
+                    None,
+                    inc_irr_status,
+                    "-",
+                ],
+                [
+                    {"zh-CN": "增量静态 / 动态回收期状态", "en-US": "Static / Dynamic Payback Status"},
+                    None,
+                    None,
+                    f"{inc_static_status} / {inc_dyn_status}",
+                    "-",
+                ],
+                [
+                    {"zh-CN": "外购能源净节省量（基 - 改）", "en-US": "Net Purchased Energy Saved"},
+                    round(cand_energy_kwh, 6) if cand_energy_kwh is not None else None,
+                    round(base_energy_kwh, 6) if base_energy_kwh is not None else None,
+                    inc_energy_saved_kwh,
+                    "kWh",
+                ],
+            ],
+        },
+        {
+            "id": "annual_cashflow_comparison",
+            "title": {
+                "zh-CN": "逐年独立与增量税后净现金流明细",
+                "en-US": "Annual Standalone & Incremental After-Tax Cashflows",
+            },
+            "columns": [
+                {"id": "period", "label": {"zh-CN": "期序", "en-US": "Period"}},
+                {
+                    "id": "candidate_cf",
+                    "label": {
+                        "zh-CN": f"{cand_label}（独立）",
+                        "en-US": f"{cand_label} (Standalone)",
+                    },
+                    "unit": cand_currency,
+                },
+                {
+                    "id": "baseline_cf",
+                    "label": {
+                        "zh-CN": f"{base_label}（独立）",
+                        "en-US": f"{base_label} (Standalone)",
+                    },
+                    "unit": cand_currency,
+                },
+                {
+                    "id": "incremental_cf",
+                    "label": {"zh-CN": "增量 ΔCF", "en-US": "Incremental ΔCF"},
+                    "unit": cand_currency,
+                },
+                {
+                    "id": "cum_discounted_cf",
+                    "label": {"zh-CN": "累计折现 ΔCF", "en-US": "Cum. Discounted ΔCF"},
+                    "unit": cand_currency,
+                },
+            ],
+            "rows": [
+                [
+                    t,
+                    round(cand_cf[t], 4),
+                    round(base_cf[t], 4),
+                    round(inc_cf[t], 4),
+                    cum_disc[t],
+                ]
+                for t in years
+            ],
+        },
+    ]
+    if all_carriers:
+        tables.append(
+            {
+                "id": "purchased_energy_by_carrier",
+                "title": {
+                    "zh-CN": "分载体外购能源净节省明细",
+                    "en-US": "Purchased Energy Net Savings by Carrier",
+                },
+                "columns": [
+                    {"id": "carrier", "label": {"zh-CN": "能源载体", "en-US": "Carrier"}},
+                    {"id": "candidate_kwh", "label": {"zh-CN": cand_label, "en-US": cand_label}, "unit": "kWh"},
+                    {"id": "baseline_kwh", "label": {"zh-CN": base_label, "en-US": base_label}, "unit": "kWh"},
+                    {"id": "saved_kwh", "label": {"zh-CN": "净节省（基 - 改）", "en-US": "Saved (Base - Cand)"}, "unit": "kWh"},
+                    {"id": "unit", "label": {"zh-CN": "单位", "en-US": "Unit"}},
+                ],
+                "rows": [
+                    [
+                        c,
+                        round(cand_energy_by_carrier[c], 6) if c in cand_energy_by_carrier else None,
+                        round(base_energy_by_carrier[c], 6) if c in base_energy_by_carrier else None,
+                        saved_by_carrier_kwh[c],
+                        "kWh",
+                    ]
+                    for c in all_carriers
+                ],
+            }
+        )
+
     report: dict[str, Any] = {
         "schema": "ies.evaluation-report",
         "schema_version": "1.0.0",
@@ -288,13 +612,13 @@ def main() -> None:
                 f"基于统一原始折现率 {discount_rate * 100:.2f}% 与双方独立计税原始现金流求差，"
                 f"增量税后净现值 ΔNPV = {inc_npv:,.2f} {cand_currency}，"
                 f"增量建设投资 ΔCAPEX = {inc_capex:,.2f} {cand_currency}，"
-                f"增量 IRR 状态 = {inc_irr_status}。{legacy_disclosure_zh}"
+                f"增量 IRR 状态 = {inc_irr_status}{energy_note_zh}。{legacy_disclosure_zh}"
             ),
             "en-US": (
                 f"Computed from standalone after-tax cashflows at shared original discount rate "
                 f"{discount_rate * 100:.2f}%: ΔNPV = {inc_npv:,.2f} {cand_currency}, "
-                f"ΔCAPEX = {inc_capex:,.2f} {cand_currency}, ΔIRR status = {inc_irr_status}."
-                f"{legacy_disclosure_en}"
+                f"ΔCAPEX = {inc_capex:,.2f} {cand_currency}, ΔIRR status = {inc_irr_status}"
+                f"{energy_note_en}.{legacy_disclosure_en}"
             ),
         },
         "metrics": [
@@ -346,6 +670,12 @@ def main() -> None:
                 "value": net_co2_reduction,
                 "unit": "tCO2",
             },
+            {
+                "id": "incremental_purchased_energy_saved_kwh",
+                "label": {"zh-CN": "技改外购能源净节省量", "en-US": "Net Purchased Energy Saved"},
+                "value": inc_energy_saved_kwh,
+                "unit": "kWh",
+            },
         ],
         "charts": [
             {
@@ -378,105 +708,7 @@ def main() -> None:
                 ],
             }
         ],
-        "tables": [
-            {
-                "id": "incremental_summary_table",
-                "title": {
-                    "zh-CN": "有无对比核心指标汇总",
-                    "en-US": "With-vs-Without Financial Summary",
-                },
-                "columns": [
-                    {"id": "item", "label": {"zh-CN": "指标", "en-US": "Indicator"}},
-                    {"id": "candidate", "label": {"zh-CN": cand_label, "en-US": cand_label}},
-                    {"id": "baseline", "label": {"zh-CN": base_label, "en-US": base_label}},
-                    {"id": "incremental", "label": {"zh-CN": "增量（改 - 基）", "en-US": "Incremental"}},
-                    {"id": "unit", "label": {"zh-CN": "单位", "en-US": "Unit"}},
-                ],
-                "rows": [
-                    [
-                        {"zh-CN": "建设总投资（CAPEX）", "en-US": "Construction Total (CAPEX)"},
-                        round(cand_capex, 4),
-                        round(base_capex, 4),
-                        round(inc_capex, 4),
-                        cand_currency,
-                    ],
-                    [
-                        {"zh-CN": "税后净现值（NPV）", "en-US": "After-Tax NPV"},
-                        round(cand_npv, 4),
-                        round(base_npv, 4),
-                        round(inc_npv, 4),
-                        cand_currency,
-                    ],
-                    [
-                        {"zh-CN": "增量内部收益率（ΔIRR）", "en-US": "Incremental IRR"},
-                        None,
-                        None,
-                        irr_pct,
-                        "%",
-                    ],
-                    [
-                        {"zh-CN": "增量 IRR 状态", "en-US": "Incremental IRR Status"},
-                        None,
-                        None,
-                        inc_irr_status,
-                        "-",
-                    ],
-                    [
-                        {"zh-CN": "增量静态 / 动态回收期状态", "en-US": "Static / Dynamic Payback Status"},
-                        None,
-                        None,
-                        f"{inc_static_status} / {inc_dyn_status}",
-                        "-",
-                    ],
-                ],
-            },
-            {
-                "id": "annual_cashflow_comparison",
-                "title": {
-                    "zh-CN": "逐年独立与增量税后净现金流明细",
-                    "en-US": "Annual Standalone & Incremental After-Tax Cashflows",
-                },
-                "columns": [
-                    {"id": "period", "label": {"zh-CN": "期序", "en-US": "Period"}},
-                    {
-                        "id": "candidate_cf",
-                        "label": {
-                            "zh-CN": f"{cand_label}（独立）",
-                            "en-US": f"{cand_label} (Standalone)",
-                        },
-                        "unit": cand_currency,
-                    },
-                    {
-                        "id": "baseline_cf",
-                        "label": {
-                            "zh-CN": f"{base_label}（独立）",
-                            "en-US": f"{base_label} (Standalone)",
-                        },
-                        "unit": cand_currency,
-                    },
-                    {
-                        "id": "incremental_cf",
-                        "label": {"zh-CN": "增量 ΔCF", "en-US": "Incremental ΔCF"},
-                        "unit": cand_currency,
-                    },
-                    {
-                        "id": "cum_discounted_cf",
-                        "label": {"zh-CN": "累计折现 ΔCF", "en-US": "Cum. Discounted ΔCF"},
-                        "unit": cand_currency,
-                    },
-                ],
-                "rows": [
-                    [
-                        t,
-                        round(cand_cf[t], 4),
-                        round(base_cf[t], 4),
-                        round(inc_cf[t], 4),
-                        cum_disc[t],
-                    ]
-                    for t in years
-                ],
-            },
-        ],
+        "tables": tables,
         "extensions": {
             "ies.incremental_finance": {
                 "currency": cand_currency,
@@ -489,6 +721,11 @@ def main() -> None:
                 "incremental_dynamic_payback_status": inc_dyn_status,
                 "candidate_bypassed_legacy_difference": cand_bypassed_diff,
                 "baseline_bypassed_legacy_difference": base_bypassed_diff,
+                "candidate_purchased_energy_kwh": cand_energy_kwh,
+                "baseline_purchased_energy_kwh": base_energy_kwh,
+                "incremental_purchased_energy_saved_kwh": inc_energy_saved_kwh,
+                "purchased_energy_state": purchased_energy_state,
+                "purchased_energy_saved_by_carrier_kwh": saved_by_carrier_kwh,
             }
         },
     }

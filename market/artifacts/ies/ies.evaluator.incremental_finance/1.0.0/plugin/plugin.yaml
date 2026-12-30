@@ -91,6 +91,14 @@ indicators:
     description:
       zh-CN: 现状基准总碳排放减去改造方案总碳排放（双方均含碳排评价报告时输出，否则为 null）。
       en-US: Baseline total CO2 emissions minus candidate total CO2 emissions (populated when both tasks have carbon reports; null otherwise).
+  - id: incremental_purchased_energy_saved_kwh
+    label:
+      zh-CN: 技改外购能源净节省量
+      en-US: Net Purchased Energy Saved
+    unit: kWh
+    description:
+      zh-CN: 现状基准全评价期外购能源总量减去改造方案外购能源总量（可从任务解或一阶财务报告提取时输出，否则为 null）。
+      en-US: Baseline total external purchased energy minus candidate total external purchased energy (populated when available from solution.json or tier1 financial evaluation; null otherwise).
 runtime:
   entrypoint:
     - python3

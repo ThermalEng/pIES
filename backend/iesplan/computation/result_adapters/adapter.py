@@ -1145,6 +1145,78 @@ def _evaluate_period_constraints(
     }
 
 
+def _evaluate_scalar_constraints(
+    raw_spec: Any,
+    primals: array,
+    *,
+    expected_columns: int,
+) -> dict[str, Any]:
+    """Stream-compute scalar_relation LHS/RHS actuals, slacks, and binding flags from primal solution."""
+    spec = _check_json_mapping(raw_spec, "parameters.json.extensions['ies.scalar_constraints']")
+    raw_constraints = spec.get("constraints")
+    if not isinstance(raw_constraints, list):
+        _fail("ies.scalar_constraints.constraints 须为数组")
+
+    def _eval_linear(const_val: object, terms_obj: object, label: str) -> float:
+        base = _require_finite_float(const_val, f"{label}.constant")
+        if not isinstance(terms_obj, list):
+            _fail(f"{label}.terms 须为数组")
+        parts = [base]
+        for idx, pair in enumerate(terms_obj):
+            if not isinstance(pair, list) or len(pair) != 2:
+                _fail(f"{label}.terms[{idx}] 须为 [col, coeff] 二元组")
+            col = _require_non_bool_int(pair[0], f"{label}.terms[{idx}][0]", minimum=0)
+            if col >= expected_columns:
+                _fail(f"{label}.terms[{idx}] 列索引越界: {col} >= {expected_columns}")
+            coeff = _require_finite_float(pair[1], f"{label}.terms[{idx}][1]")
+            parts.append(coeff * float(primals[col]))
+        val = math.fsum(parts)
+        if not math.isfinite(val):
+            _fail(f"{label} 求值非有限: {val!r}")
+        return 0.0 if val == 0.0 else val
+
+    out_map: dict[str, dict[str, Any]] = {}
+    for c_idx, item in enumerate(raw_constraints):
+        c_label = f"ies.scalar_constraints.constraints[{c_idx}]"
+        entry = _check_json_mapping(item, c_label)
+        cid = _require_non_empty_str(entry.get("constraint_id"), f"{c_label}.constraint_id")
+        comparator = _require_non_empty_str(entry.get("comparator"), f"{c_label}.comparator")
+        if comparator not in ("le", "ge", "eq"):
+            _fail(f"{c_label}.comparator 非法: {comparator!r}")
+        unit = _require_non_empty_str(entry.get("unit"), f"{c_label}.unit")
+        scale = _require_nonzero_scale(entry.get("scale"), f"{c_label}.scale")
+        offset = _require_finite_float(entry.get("offset", 0.0), f"{c_label}.offset")
+
+        lhs_raw = _eval_linear(entry.get("lhs_constant"), entry.get("lhs_terms"), f"{c_label}.lhs")
+        rhs_raw = _eval_linear(entry.get("rhs_constant"), entry.get("rhs_terms"), f"{c_label}.rhs")
+        lhs_val = _apply_affine(lhs_raw, scale=scale, offset=offset, label=f"{c_label}.lhs_value")
+        rhs_val = _apply_affine(rhs_raw, scale=scale, offset=offset, label=f"{c_label}.rhs_value")
+        if comparator == "le":
+            slack = scale * (rhs_raw - lhs_raw)
+        elif comparator == "ge":
+            slack = scale * (lhs_raw - rhs_raw)
+        else:
+            slack = abs(scale * (rhs_raw - lhs_raw))
+        if slack == 0.0:
+            slack = 0.0
+        tol = 1e-6 * max(1.0, abs(lhs_val), abs(rhs_val))
+        binding = True if comparator == "eq" else (abs(slack) <= tol)
+        out_map[cid] = {
+            "constraint_id": cid,
+            "comparator": comparator,
+            "unit": unit,
+            "lhs_value": lhs_val,
+            "rhs_value": rhs_val,
+            "slack": slack,
+            "binding": binding,
+        }
+
+    return {
+        "schema_version": str(spec.get("schema_version") or "1.0.0"),
+        "constraints": out_map,
+    }
+
+
 def _restore_in_current_process(
     parameters_path: Path,
     records_path: Path | None,
@@ -1241,6 +1313,12 @@ def _restore_in_current_process(
     if "ies.period_constraints" in header_exts:
         solution_extensions["ies.period_constraints"] = _evaluate_period_constraints(
             header_exts["ies.period_constraints"],
+            primals,
+            expected_columns=header["column_count"],
+        )
+    if "ies.scalar_constraints" in header_exts:
+        solution_extensions["ies.scalar_constraints"] = _evaluate_scalar_constraints(
+            header_exts["ies.scalar_constraints"],
             primals,
             expected_columns=header["column_count"],
         )

@@ -36,6 +36,70 @@ export async function getResult(projectId: number, taskId: number, signal?: Abor
   return mapResultViewDtoToModel(envelope.result)
 }
 
+export interface SourcePlanningVariable {
+  lower_bound: string | null
+  upper_bound: string | null
+  unit: string | null
+  device_ref: string | null
+  parameter: string | null
+}
+
+export interface SolutionConstructionUnitScale {
+  planning_variable_id: string
+  value: number
+  unit: string
+}
+
+export interface SolutionConstructionUnit {
+  unit_id: string
+  instance_id: string | null
+  mode: string | null
+  built: boolean
+  scales: SolutionConstructionUnitScale[]
+}
+
+/**
+ * 获取任务结果视图及可选的 solution_extensions、source_planning_variables 与 solution_construction_units。
+ */
+export async function getResultWithExtensions(
+  projectId: number,
+  taskId: number,
+  signal?: AbortSignal,
+): Promise<{
+  result: TaskResult
+  solutionExtensions: Record<string, unknown> | null
+  sourcePlanningVariables: Record<string, SourcePlanningVariable> | null
+  solutionConstructionUnits: SolutionConstructionUnit[] | null
+}> {
+  const envelope = await request<
+    ResultViewEnvelopeDto & {
+      result: ResultViewEnvelopeDto['result'] & {
+        solution_extensions?: Record<string, unknown> | null
+        source_planning_variables?: Record<string, SourcePlanningVariable> | null
+        solution_construction_units?: SolutionConstructionUnit[] | null
+      }
+    }
+  >(`/projects/${projectId}/tasks/${taskId}/result`, { signal })
+  const rawExt = envelope.result.solution_extensions
+  const solutionExtensions =
+    rawExt !== null && rawExt !== undefined && typeof rawExt === 'object' && !Array.isArray(rawExt)
+      ? rawExt
+      : null
+  const rawSourceVars = envelope.result.source_planning_variables
+  const sourcePlanningVariables =
+    rawSourceVars !== null && rawSourceVars !== undefined && typeof rawSourceVars === 'object' && !Array.isArray(rawSourceVars)
+      ? rawSourceVars
+      : null
+  const rawUnits = envelope.result.solution_construction_units
+  const solutionConstructionUnits = Array.isArray(rawUnits) ? rawUnits : null
+  return {
+    result: mapResultViewDtoToModel(envelope.result),
+    solutionExtensions,
+    sourcePlanningVariables,
+    solutionConstructionUnits,
+  }
+}
+
 /**
  * 选择结果(保存所选解标识)。
  */
@@ -337,4 +401,71 @@ export async function getPostSolveEvidence(
     { signal },
   )
   return res.evidence
+}
+
+export interface SelectablePostSolveTask {
+  task_id: number
+  project_id: number
+  project_name: string
+  is_current_project: boolean
+  status: string
+  has_feasible_solution: boolean | null
+  created_at: string | null
+  discount_rate: string | number | null
+  currency: string | null
+  label: string
+}
+
+/**
+ * 列出当前用户可访问的跨项目算后评价可选任务（含 completed / running / queued）。
+ */
+export async function listSelectablePostSolveTasks(
+  projectId: number,
+  signal?: AbortSignal,
+): Promise<SelectablePostSolveTask[]> {
+  const res = await request<{ items: SelectablePostSolveTask[] }>(
+    `/projects/${projectId}/post-solve-evaluations/selectable-tasks`,
+    { signal },
+  )
+  return res.items ?? []
+}
+
+export interface SensitivityTargetItem {
+  item_id: string
+  properties: string[]
+}
+
+export interface SensitivityTargetPort {
+  port_id: string
+  carrier: string | null
+  components: string[]
+}
+
+export interface SensitivityTargetDevice {
+  device_id: string
+  model_ref: string | null
+  construction_items: SensitivityTargetItem[]
+  maintenance_items: SensitivityTargetItem[]
+  ports: SensitivityTargetPort[]
+}
+
+export interface SensitivityTargetsResponse {
+  task_id: number
+  project_id: number
+  carriers: string[]
+  devices: SensitivityTargetDevice[]
+}
+
+/**
+ * 从指定任务的冻结快照中发现细粒度财务敏感性扰动目标（能源载体、设备费用项与端口分量）。
+ */
+export async function getSensitivityTargets(
+  projectId: number,
+  taskId: number,
+  signal?: AbortSignal,
+): Promise<SensitivityTargetsResponse> {
+  return request<SensitivityTargetsResponse>(
+    `/projects/${projectId}/post-solve-evaluations/sensitivity-targets`,
+    { query: { task_id: taskId }, signal },
+  )
 }

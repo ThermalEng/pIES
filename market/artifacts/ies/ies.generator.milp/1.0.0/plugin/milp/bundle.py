@@ -530,6 +530,50 @@ def _build_period_constraints_extension(
     }
 
 
+def _build_scalar_constraints_extension(
+    scalar_specs: Sequence[Mapping[str, Any]],
+    model: SparseModel,
+    units: UnitTable,
+    fixed_values: Mapping[str, float],
+    affine_substitutions: AffineSubstitutions,
+) -> dict[str, Any] | None:
+    if not scalar_specs:
+        return None
+    out_constraints: list[dict[str, Any]] = []
+    for spec in scalar_specs:
+        unit = str(spec["unit"])
+        scale, offset = units.linear_conversion(unit)
+        lhs_const, lhs_terms = _fold_linear_expression_to_active(
+            spec["lhs"], model, fixed_values, affine_substitutions
+        )
+        rhs_raw = spec["rhs"]
+        if isinstance(rhs_raw, (int, float)):
+            rhs_const, rhs_terms = float(rhs_raw), []
+        else:
+            rhs_const, rhs_terms = _fold_linear_expression_to_active(
+                rhs_raw, model, fixed_values, affine_substitutions
+            )
+        if rhs_const == 0.0:
+            rhs_const = 0.0
+        out_constraints.append(
+            {
+                "constraint_id": str(spec["constraint_id"]),
+                "comparator": str(spec["comparator"]),
+                "unit": unit,
+                "scale": float(scale),
+                "offset": float(offset),
+                "lhs_constant": lhs_const,
+                "lhs_terms": lhs_terms,
+                "rhs_constant": rhs_const,
+                "rhs_terms": rhs_terms,
+            }
+        )
+    return {
+        "schema_version": "1.0.0",
+        "constraints": out_constraints,
+    }
+
+
 def _variable_map_header_bytes(
     *,
     doc: Mapping[str, Any],
@@ -656,6 +700,7 @@ def generate_milp_bundle_from_normalized(
     fixed_values_holder: list[Mapping[str, float]] = []
     affine_subs_holder: list[AffineSubstitutions] = []
     period_specs_holder: list[dict[str, Any]] = []
+    scalar_specs_holder: list[dict[str, Any]] = []
     model, unit_map, objective_unit, facts, series, sources = (
         build_project_model_package_from_normalized(
             stage_input,
@@ -665,6 +710,7 @@ def generate_milp_bundle_from_normalized(
             fixed_values_holder=fixed_values_holder,
             affine_substitutions_out=affine_subs_holder,
             period_constraints_out=period_specs_holder,
+            scalar_constraints_out=scalar_specs_holder,
         )
     )
     fixed_values: Mapping[str, float] = fixed_values_holder[0] if fixed_values_holder else {}
@@ -677,6 +723,11 @@ def generate_milp_bundle_from_normalized(
     )
     if period_ext is not None:
         header_extensions["ies.period_constraints"] = period_ext
+    scalar_ext = _build_scalar_constraints_extension(
+        scalar_specs_holder, model, units, fixed_values, affine_subs
+    )
+    if scalar_ext is not None:
+        header_extensions["ies.scalar_constraints"] = scalar_ext
 
     mps_content = GeneratedContent(partial(iter_mps_chunks, model, stop=stop))
     raw_offset = float(model.objective.constant)

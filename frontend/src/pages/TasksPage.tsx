@@ -284,6 +284,7 @@ export default function TasksPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [paymentDrafts, setPaymentDrafts] = useState<Record<number, string>>({ 0: '1' })
   const [comparisonJsonOpen, setComparisonJsonOpen] = useState(false)
+  const [comparisonSectionOpen, setComparisonSectionOpen] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [formErrorDetail, setFormErrorDetail] = useState<string | null>(null)
   const [evaluationAttempted, setEvaluationAttempted] = useState(false)
@@ -641,6 +642,7 @@ export default function TasksPage() {
       }
     }
     if (form.comparison.trim()) {
+      setComparisonSectionOpen(true)
       try {
         const raw = JSON.parse(form.comparison) as Record<string, unknown>
         const baseObj = raw && typeof raw.baseline === 'object' && raw.baseline !== null
@@ -659,6 +661,7 @@ export default function TasksPage() {
       }
     } else {
       setComparisonJsonOpen(false)
+      setComparisonSectionOpen(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [createOpen, form.constructionPeriod])
@@ -1513,91 +1516,105 @@ export default function TasksPage() {
               applyComparisonObj(base)
             }
 
+            const hasComparisonError = Boolean(evaluationError('comparison', 'comparison'))
+            const isComparisonExpanded = comparisonSectionOpen || Boolean(form.comparison.trim()) || hasComparisonError
+
             return (
-              <>
-                <FormField
-                  label={t('ies.task.comparison')}
-                  htmlFor="task-comparison-mode"
-                  semantics={domainSemantics(platformSemantics, 'evaluation', 'comparison')}
-                >
-                  <Select
-                    id="task-comparison-mode"
-                    value={cmpMode}
-                    onChange={(e) => onModeChange(e.target.value)}
-                  >
-                    <option value="absolute">{t('ies.task.comparison_mode_absolute')}</option>
-                    <option value="difference">{t('ies.task.comparison_mode_difference')}</option>
-                    <option value="reference">{t('ies.task.comparison_mode_reference')}</option>
-                  </Select>
-                </FormField>
-                {cmpMode !== 'absolute' ? (
-                  <div className="ies-subblock" style={{ marginBottom: 'var(--ies-space-2)' }}>
-                    <FormField
-                      label={t('ies.task.comparison_baseline_task')}
-                      htmlFor="task-comparison-baseline-task"
-                    >
-                      <Select
-                        id="task-comparison-baseline-task"
-                        value={baselineTaskId}
-                        onChange={(e) => void onSelectBaselineTask(e.target.value)}
-                      >
-                        <option value="">{t('ies.task.comparison_baseline_choose')}</option>
-                        {completedTasks.map((tk) => (
-                          <option key={tk.id} value={String(tk.id)}>
-                            #{tk.id} ({tk.type})
-                          </option>
-                        ))}
-                      </Select>
-                    </FormField>
-                    <FormField
-                      label={t('ies.task.comparison_service_basis')}
-                      htmlFor="task-comparison-service-basis"
-                    >
-                      <Input
-                        id="task-comparison-service-basis"
-                        value={serviceBasis}
-                        onChange={(e) => onComparabilityChange('service_basis', e.target.value)}
-                      />
-                    </FormField>
-                    <FormField
-                      label={t('ies.task.comparison_differences')}
-                      htmlFor="task-comparison-differences"
-                    >
-                      <Input
-                        id="task-comparison-differences"
-                        value={differences}
-                        onChange={(e) => onComparabilityChange('differences', e.target.value)}
-                      />
-                    </FormField>
-                  </div>
-                ) : null}
+              <details
+                open={isComparisonExpanded}
+                onToggle={(e) => setComparisonSectionOpen((e.currentTarget as HTMLDetailsElement).open)}
+                className="ies-subblock"
+                style={{ marginTop: 'var(--ies-space-2)' }}
+                data-testid="task-comparison-disclosure"
+              >
+                <summary style={{ cursor: 'pointer', fontWeight: 500, padding: 'var(--ies-space-1) 0' }}>
+                  {t('ies.task.comparison_advanced_toggle')}
+                </summary>
                 <div style={{ marginTop: 'var(--ies-space-2)' }}>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setComparisonJsonOpen((prev) => !prev)}
+                  <FormField
+                    label={t('ies.task.comparison')}
+                    htmlFor="task-comparison-mode"
+                    semantics={domainSemantics(platformSemantics, 'evaluation', 'comparison')}
                   >
-                    {comparisonJsonOpen
-                      ? (locale === 'en' ? 'Hide advanced comparison JSON' : '收起高级对比原始 JSON')
-                      : (locale === 'en' ? 'Advanced: edit comparison JSON' : '高级：查看 / 编辑对比原始 JSON')}
-                  </Button>
-                </div>
-                {comparisonJsonOpen || Boolean(evaluationError('comparison', 'comparison')) ? (
-                  <>
-                    <FormField
-                      label={t('ies.task.comparison_json')}
-                      htmlFor="task-comparison"
-                      error={evaluationError('comparison', 'comparison')}
+                    <Select
+                      id="task-comparison-mode"
+                      value={cmpMode}
+                      onChange={(e) => onModeChange(e.target.value)}
                     >
-                      <textarea id="task-comparison" className="ies-input" rows={6}
-                        value={form.comparison} aria-describedby="task-comparison-contract"
-                        onChange={(e) => updateForm({ ...form, comparison: e.target.value })} />
-                    </FormField>
-                    <p id="task-comparison-contract" className="ies-form-message">{t('ies.task.comparison_hint')}</p>
-                  </>
-                ) : null}
-              </>
+                      <option value="absolute">{t('ies.task.comparison_mode_absolute')}</option>
+                      <option value="difference">{t('ies.task.comparison_mode_difference')}</option>
+                      <option value="reference">{t('ies.task.comparison_mode_reference')}</option>
+                    </Select>
+                  </FormField>
+                  {cmpMode !== 'absolute' ? (
+                    <div className="ies-subblock" style={{ marginBottom: 'var(--ies-space-2)' }}>
+                      <FormField
+                        label={t('ies.task.comparison_baseline_task')}
+                        htmlFor="task-comparison-baseline-task"
+                      >
+                        <Select
+                          id="task-comparison-baseline-task"
+                          value={baselineTaskId}
+                          onChange={(e) => void onSelectBaselineTask(e.target.value)}
+                        >
+                          <option value="">{t('ies.task.comparison_baseline_choose')}</option>
+                          {completedTasks.map((tk) => (
+                            <option key={tk.id} value={String(tk.id)}>
+                              #{tk.id} ({tk.type})
+                            </option>
+                          ))}
+                        </Select>
+                      </FormField>
+                      <FormField
+                        label={t('ies.task.comparison_service_basis')}
+                        htmlFor="task-comparison-service-basis"
+                      >
+                        <Input
+                          id="task-comparison-service-basis"
+                          value={serviceBasis}
+                          onChange={(e) => onComparabilityChange('service_basis', e.target.value)}
+                        />
+                      </FormField>
+                      <FormField
+                        label={t('ies.task.comparison_differences')}
+                        htmlFor="task-comparison-differences"
+                      >
+                        <Input
+                          id="task-comparison-differences"
+                          value={differences}
+                          onChange={(e) => onComparabilityChange('differences', e.target.value)}
+                        />
+                      </FormField>
+                    </div>
+                  ) : null}
+                  <div style={{ marginTop: 'var(--ies-space-2)' }}>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setComparisonJsonOpen((prev) => !prev)}
+                    >
+                      {comparisonJsonOpen
+                        ? (locale === 'en' ? 'Hide advanced comparison JSON' : '收起高级对比原始 JSON')
+                        : (locale === 'en' ? 'Advanced: edit comparison JSON' : '高级：查看 / 编辑对比原始 JSON')}
+                    </Button>
+                  </div>
+                  {comparisonJsonOpen || hasComparisonError ? (
+                    <>
+                      <FormField
+                        label={t('ies.task.comparison_json')}
+                        htmlFor="task-comparison"
+                        error={evaluationError('comparison', 'comparison')}
+                      >
+                        <textarea id="task-comparison" className="ies-input" rows={6}
+                          value={form.comparison} aria-describedby="task-comparison-contract"
+                          onChange={(e) => updateForm({ ...form, comparison: e.target.value })} />
+                      </FormField>
+                      <p id="task-comparison-contract" className="ies-form-message">{t('ies.task.comparison_hint')}</p>
+                    </>
+                  ) : null}
+                </div>
+              </details>
             )
           })()}
         </fieldset>
